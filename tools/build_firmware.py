@@ -56,6 +56,34 @@ def payload_from_elf(data):
     return bytes(blob),entry
 
 
+def thumb_function_symbol(data, name):
+    blob, _ = payload_from_elf(data)
+    offset = struct.unpack_from('>I', data, 32)[0]
+    size, count = struct.unpack_from('>HH', data, 46)
+    if size != 40 or offset + size * count > len(data):
+        raise ValueError('Invalid ELF section table')
+    sections = [struct.unpack_from('>10I', data, offset + size * i) for i in range(count)]
+    matches = []
+    for section in sections:
+        if section[1] != 2:
+            continue
+        if (section[9] != 16 or section[5] % 16 or section[6] >= count or
+                section[4] + section[5] > len(data)):
+            raise ValueError('Invalid ELF symbol table')
+        strings = sections[section[6]]
+        if strings[1] != 3 or strings[4] + strings[5] > len(data):
+            raise ValueError('Invalid ELF string table')
+        names = data[strings[4]:strings[4] + strings[5]]
+        for pos in range(section[4], section[4] + section[5], 16):
+            index, value, _, info, _, target = struct.unpack_from('>IIIBBH', data, pos)
+            if names[index:].split(b'\0', 1)[0] == name.encode() and info & 15 == 2 and target:
+                matches.append(value)
+    if (len(matches) != 1 or not matches[0] & 1 or
+            not FLASH <= (matches[0] & ~1) < FLASH + len(blob)):
+        raise ValueError(f'Expected one defined Thumb function {name} in the payload')
+    return matches[0]
+
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--zig',type=Path,help='Zig 0.13.0 executable; otherwise use PATH or the ziglang package')
@@ -97,10 +125,7 @@ SECTIONS {
     unresolved=subprocess.run(['nm','-u',str(elf)],check=True,text=True,capture_output=True).stdout.strip()
     if unresolved:raise ValueError('Unresolved payload symbols: '+unresolved)
     blob,entry=payload_from_elf(elf.read_bytes())
-    symbol_lines=subprocess.run(['nm','-g',str(elf)],check=True,text=True,capture_output=True).stdout.splitlines()
-    sensor_symbols=[int(line.split()[0],16) for line in symbol_lines if line.split()[-1:]==['cfw_count_based_sensor']]
-    if len(sensor_symbols)!=1 or not sensor_symbols[0]&1:raise ValueError('Missing Thumb sensor entry')
-    sensor_entry=sensor_symbols[0]
+    sensor_entry=thumb_function_symbol(elf.read_bytes(),'cfw_count_based_sensor')
     changed_ro=None
 
     def transform(ro):

@@ -1,0 +1,116 @@
+name: Build and release MFC-J5720DW R firmware
+
+on:
+  workflow_dispatch:
+    inputs:
+      installed_firmware:
+        description: 'Exact current version reported by your MFC-J5720DW (SPEC 0003)'
+        required: true
+        type: string
+        default: 'R2401191337:F58C'
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: mfc-j5720dw-r-release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      BROTHER_FIRMWARE_DIR: ${{ github.workspace }}/inputs
+      BUILD_DIRECTORY: ${{ github.workspace }}/build/j5720dw-r
+      INSTALLED_FIRMWARE: ${{ inputs.installed_firmware }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
+        with:
+          version: '0.10.9'
+          python-version: '3.12'
+          enable-cache: false
+      - name: Validate installed-version input
+        run: |
+          [[ "$INSTALLED_FIRMWARE" =~ ^R2401191337:[0-9A-F]{4}$ ]]
+      - name: Download the exact original R image
+        run: |
+          mkdir -p "$BROTHER_FIRMWARE_DIR"
+          curl --fail --show-error --location --proto '=https' --proto-redir '=https' \
+            --retry 3 --output "$BROTHER_FIRMWARE_DIR/LZ5014_R.djf" \
+            https://update-akamai.brother.co.jp/CS/LZ5014_R.djf
+          printf '%s  %s\n' \
+            e57db7c645a5add6cfe5a486ad7755de154870cd4f228b63ce4ca7addb822eca \
+            "$BROTHER_FIRMWARE_DIR/LZ5014_R.djf" | sha256sum --check --strict
+      - name: Build patched firmware
+        run: |
+          uv run --no-project --with-requirements requirements-dev.txt \
+            tools/build_firmware.py --source "$BROTHER_FIRMWARE_DIR/LZ5014_R.djf" \
+            --installed-firmware "$INSTALLED_FIRMWARE" --output "$BUILD_DIRECTORY"
+      - name: Test source and original R container
+        run: |
+          uv run --no-project --with-requirements requirements-dev.txt \
+            -m unittest discover -s tests -v
+          uv run --no-project tools/verify_components.py
+      - name: Emulate compiled calibration payload
+        run: |
+          uv run --no-project --with-requirements requirements-dev.txt \
+            tools/emulate_firmware.py --directory "$BUILD_DIRECTORY" \
+            --report "$BUILD_DIRECTORY/emulation-verification.json"
+      - name: Collect verified release assets
+        env:
+          SOURCE_REPOSITORY: ${{ github.repository }}
+          SOURCE_COMMIT: ${{ github.sha }}
+          WORKFLOW_RUN: ${{ github.run_id }}
+        run: |
+          uv run --no-project tools/prepare_firmware_release.py \
+            "$BROTHER_FIRMWARE_DIR/LZ5014_R.djf" "$BUILD_DIRECTORY" dist/release \
+            --repository "$SOURCE_REPOSITORY" --commit "$SOURCE_COMMIT" \
+            --run-id "$WORKFLOW_RUN"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: mfc-j5720dw-r-release
+          path: dist/release/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  release:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: mfc-j5720dw-r-release
+          path: release
+      - name: Publish the verified assets as a pre-release
+        working-directory: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SOURCE_COMMIT: ${{ github.sha }}
+          RELEASE_TAG: mfc-j5720dw-r-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          sha256sum --check --strict SHA256SUMS
+          gh release create "$RELEASE_TAG" \
+            --target "$SOURCE_COMMIT" --draft --prerelease --latest=false \
+            --title "MFC-J5720DW R Ink Control ($RELEASE_TAG)" \
+            --notes-file RELEASE.md \
+            firmware.bin manifest.json emulation-verification.json \
+            BUILD.json RELEASE.md LICENSE SHA256SUMS
+          gh release download "$RELEASE_TAG" --dir verified
+          cmp SHA256SUMS verified/SHA256SUMS
+          (cd verified && sha256sum --check --strict SHA256SUMS)
+          gh release edit "$RELEASE_TAG" --draft=false --prerelease --latest=false
+          test "$(gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft)" = false
+          gh release view "$RELEASE_TAG" --json url --jq .url >> "$GITHUB_STEP_SUMMARY"

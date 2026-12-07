@@ -1,156 +1,329 @@
 # Porting to another Brother model with an LLM
 
-This repository is a worked example for one exact firmware revision. A port is
-a new reverse-engineering project. Keep the working MFC-J5720DW target intact
-and create a separate profile, native binding module and test fixtures.
-The present tools have one pinned target; adding a JSON profile alone does not
-select a new model or update the Python guards and C addresses.
+A port is a new reverse-engineering project, even when the model name looks
+similar. Use the existing code for request validation, counter mathematics and
+transaction structure. Re-derive native addresses, storage, synchronization,
+startup and update transport for the exact target image. Changing a JSON profile
+or removing a source guard does not port the firmware.
 
-## What to give the LLM
+This repository contains two useful references:
 
-Supply the exact model, cartridge family, current reported firmware/SPEC, the
-original update image and its SHA-256, your observed failure, and the actions
-you authorize. Keep credentials, serial numbers, captures and full firmware
-images in private ignored directories. Establish who will perform uploads.
+| Reference | Implementation | What it establishes |
+| --- | --- | --- |
+| MFC-J5720DW R, SPEC `0003` | `src/`, `tools/build_firmware.py` | ARMv5TE / Thumb-1, big-endian BE32; original calibration implementation |
+| MFC-J5730DW ZA, SPEC `0103` | `profiles/mfc-j5730dw-za/`, `tools/build_bh17_diagnostic.py` | ARM / Thumb-2, little-endian; separate container, storage and resource bindings |
 
-Provide the current source tree, [architecture](architecture.md),
-[container notes](firmware-format.md) and [validation scope](validation.md).
-An LLM with local shell access and native disassembly/decompilation tools is
-useful. Ghidra or a comparable engine can analyze the image; REA was used during
-the original investigation but is not a runtime/build dependency.
+Read [architecture](architecture.md), [firmware format](firmware-format.md) and
+[validation scope](validation.md) first. The [J5730DW investigation](mfc-j5730dw-investigation.md)
+records its additional evidence and remaining gaps. Neither target's bindings
+are interchangeable with the other.
 
-## Investigation stages
+## Prepare the workspace and scope
 
-### 1. Identify and preserve the target
-
-Query the printer read-only, record model/SPEC/firmware and hash the original
-image. Keep an untouched copy. Determine the real update format and recovery
-method for that hardware. Record uncertainty when recovery is unproven.
+Record the exact model, SPEC, cartridge family, installed firmware, symptoms and
+original update SHA-256. State which device operations are authorized: reading,
+firmware upload, calibration, printing, cleaning and restart are different
+operations. Honor existing authorization throughout the task; ask again only
+when the proposed action exceeds it or a physical step needs the operator.
 
 ```sh
-python tools/firmware_download.py --printer PRINTER_ADDRESS --query-only
-sha256sum /path/to/original-update
+uv run --no-project tools/firmware_download.py --printer PRINTER_ADDRESS --query-only
+shasum -a 256 /path/to/original-update
 ```
 
-The downloader's vendor endpoint and the extractor's LZ5014 layout are observed
-implementations, not universal Brother interfaces. Use a different extractor
-when the target container requires one. A failed exact-source guard is a reason
-to investigate the new target, not a reason to remove the guard.
+The read-only query can include a serial number in its output. Keep original
+images under ignored `inputs/`; use `analysis/` for decompilation, captures,
+reviews and a running handoff, and `build/` for generated candidates. Store no
+credentials, personal device data, vendor binaries or browser output in Git.
+New target source belongs under `profiles/<model>-<revision>/`, with tools,
+tests and sanitized documentation alongside the existing target.
 
-### 2. Establish architecture and container invariants
+The commands below require [uv](https://docs.astral.sh/uv/getting-started/installation/).
+An agent also needs shell access, a disassembler/decompiler such as Ghidra, the
+host C compiler and a compatible cross compiler/emulator. Repository tests use pinned
+Zig and Unicorn from `requirements-dev.txt`. They do not install anything on the
+printer. Keep generated analysis separate from authored source.
 
-Verify CPU family, code/data byte order, ARM versus Thumb state, entry points,
-load addresses, RO/RW/ZI boundaries, flash maps and unused payload space. Check
-framing, compression, signatures, checksums and model-code validation.
+Maintain a short handoff with the exact input/candidate hashes, completed checks,
+known failures, active transfer state and next step. Continue authorized work
+after research, previews, builds and reviews. None of those is the finished port.
 
-Rebuild an unmodified image byte-for-byte where possible before adding changes.
-A new update mechanism must be demonstrated separately. Do not assume this
-model's legacy prefix avoids the signature checks on another device.
+## 1. Recover the container and startup layout
 
-### 3. Trace real ink data from display to storage
+Establish the CPU instruction set, code/data byte order, ARM/Thumb state, ABI,
+entry points and flash/RAM maps from the image. Separate file offsets, physical
+flash addresses and runtime addresses. Decode framing, lengths, compression,
+checksums, signatures and model checks before patching.
 
-Start at the native web bars/status object and trace the exact producer. Find
-persistent and RAM counters, color order, units, field widths, fractional/pending
-usage, thresholds, history-dependent baselines, optical sensor state, cartridge
-presence and empty/fault gates. Trace readers and writers independently.
+Reconstruct the unmodified container byte-for-byte where possible. Then check
+modified containers by re-extracting all sections, preserving everything outside
+the declared patch set. Exact source hashes and expected original hook bytes
+must reject a different revision or an already patched source.
 
-For every binding, keep a table with address, instruction mode, recovered ABI,
-callers, input/output buffers, side effects, persistence and evidence source.
-Label observations, inferences and unknowns. Keep the full local evidence
-outside the public source tree, with a sanitized summary in the port's docs.
+The J5730DW port exposed two particularly useful failure modes:
 
-The original port found two distinct branches: total consumption before low ink
-and a sensor-since-low counter afterwards. A linear UI override would not have
-provided coherent native calibration. Re-derive this relationship on your target.
+- A section table's RW source address was not the compressed stream's actual
+  package offset. Complete builds preserve the original compressed-stream
+  positions and fixed second program. If the payload cannot fit, the build fails.
+- An address gap before initialized RW was partly used by startup. Trace native
+  copy/zero operations and memory protection before placing code or state there.
+  Reserved custom state must be initialized on every boot; its full extent must
+  be included in the startup bounds.
 
-### 4. Prove a read-only integration first
+Inspect veneers, literal alignment, branch range, Thumb bits and generated ELF
+segments. Reject unresolved symbols, unexpected floating-point instructions and
+unplanned writable data. An ELF link check or free flash space does not establish
+loader capacity or successful boot.
 
-Find the web route, actual GET/POST callback path, native authentication and body
-reader. Build a small authenticated panel that reads real counters and validates
-inputs but binds no persistent write operation. Test missing login, method,
-Origin, duplicate fields and oversized encodings in an emulator.
+### Ghidra setup and common traps
 
-Have the operator upload that diagnostic image and verify the panel, native
-values and POST path on hardware. Hardware evidence is a separate checkpoint
-from a successful compile or package checksum.
+Import extracted code, not the signed/compressed update container. For the exact
+J5730DW ZA image, first run `tools/extract_bh17.py` as shown in the investigation.
+A raw application import can then be created without starting global analysis:
 
-### 5. Design a coherent writer
+```sh
+mkdir -p analysis/ghidra-project
+GHIDRA_INSTALL=/path/to/ghidra
+"$GHIDRA_INSTALL/support/analyzeHeadless" analysis/ghidra-project BrotherZA \
+  -import build/j5730dw-za-analysis/ZlibRo.bin -loader BinaryLoader \
+  -processor ARM:LE:32:v7 -cspec default -loader-baseAddr 0x40433e00 \
+  -noanalysis
+```
 
-Derive the native inverse percentage mapping and its representable ranges.
-Handle the native normal/near transition intentionally, including restoration
-at boot. Preserve raw sensor diagnostics and keep cartridge/fault gates explicit.
-Do not borrow undocumented storage bits or silently erase unrelated state.
+On the tested Homebrew installation, `GHIDRA_INSTALL` is
+`/opt/homebrew/opt/ghidra/libexec`. Check the path for your own installation.
+The import command was checked with Ghidra 12.2. `ARM:LE:32:v7` is an analysis
+language for the observed instruction set, not identification of the exact CPU
+core. The original J5720DW instead uses big-endian BE32 and Thumb-1; do not copy
+this little-endian setup to it or select a BE8 language for that image.
 
-Establish native resource exclusion that actually prevents printing or relevant
-maintenance during a commit. An object mutex alone did not prove this in the
-original port. Verify return values, owner namespaces, nesting behavior and
-cleanup on every failure path. Keep blocking IO outside bounded dispatch/IRQ
-critical sections.
+Open the project in CodeBrowser and check the memory map against the extraction
+manifest before analysis. Add the other extracted sections as initialized memory
+blocks in the same program when tracing their data or cross-section calls:
 
-Write one selected color, compare the prior counter to reject stale requests,
-read back the stored values, publish coherent RAM/pending state and check the
-original percentage getter. Snapshot enough state to attempt restoration and
-report restoration failure distinctly. Document power-loss limitations.
+| Exact ZA section | Runtime start | Use |
+| --- | --- | --- |
+| `KernelRo.bin` | `0x40400000` | Kernel code and cross-section calls |
+| `ZlibRo.bin` | `0x40433e00` | Application, beginning with ARM startup code |
+| `ZlibRw.bin` | `0x41c00e00` | Original initialized writable data |
+| `Zlib2Rw.bin` | `0x4282c400` | Original initialized tables and globals |
 
-### 6. Port packaging and guards
+Use runtime addresses, not the table's flash source addresses. Model ZI/RAM
+ranges only after deriving their size and initialization. Avoid guessed filled
+blocks that make unread data look like valid constants. `-noanalysis` only imports;
+it does not produce recovered functions. Analyze established code ranges and
+entry points next, retaining the extraction hash with the project.
 
-Add a new exact-source hash, expected original hook bytes, model/SPEC checks,
-flash bounds and installed-version guard. Update all absolute addresses in
-native C bindings, not just `profile.json`. Derive any veneer's alignment, PC
-literal position and branch range for the new instruction set.
+ARM and Thumb coexist. An observed odd function pointer denotes Thumb code at
+`pointer & ~1`; the stored pointer retains its low bit. Set Ghidra's `TMode=1`
+at the established Thumb entry before disassembly/creating the function. Do not
+force the entire image to Thumb: its startup contains ARM instructions. Check
+literal pools and data boundaries before repairing an incorrectly decoded range.
 
-Keep the build offline and the upload explicit. Re-extract the whole new package
-and compare code/data sections intended to remain unchanged. Reject unexpected
-architecture, writable payload state and unresolved symbols.
+For a missing caller or suspicious prototype, inspect raw instructions, branch
+targets, register setup and the caller's stack arguments. In this port, a native
+queue entry started four bytes before Ghidra's inferred function; using the
+inferred start would have omitted argument setup. Raw Thumb branch scanning also
+found real callers absent from the automatic cross-reference list. Define only
+entries supported by instructions or observed pointers, then re-decompile the
+caller and callee. Do not manufacture an ABI from a suggestive symbol name.
 
-### 7. Test the actual compiled payload
+For repeated headless work, use `-process ZlibRo.bin -readOnly -noanalysis` with
+your own targeted `-scriptPath` / `-postScript` exports. That avoids running all
+analyzers again and keeps the saved project unchanged. Close a GUI project before
+opening it headlessly. Save decompilation, disassembly, scripts and logs under
+ignored `analysis/`; public documentation should contain the relevant binding
+and evidence summary, not complete vendor-code exports.
 
-Use host tests for parsing/mathematics, then execute the compiled payload against
-mocked native APIs. Test all colors and state transitions, malformed requests,
-unauthorized access, busy/stale guards, failures at every write/read-back step,
-rollback, pending consumption, concurrent state changes and reboot restoration.
-An emulator does not establish real driver behavior or hardware persistence.
+## 2. Trace counters, decisions and native transactions
 
-### 8. Let the operator validate on hardware
+Start from the native percentage getter and web bars. Follow both readers and
+writers to persistent and RAM state: color order, field width/endianness, total
+usage, consumption since low ink, fractional/pending usage, thresholds, latches
+and first-cartridge baselines. Raw counter values are not milliliters or pages.
 
-Record the exact image hash and expected version. After an explicit operator
-upload, verify the live version, panel, one selected cartridge, native bar,
-untouched other colors, delayed refresh, reboot retention and subsequent printed
-consumption. Broaden testing only after these checks pass. Publish precise
-results rather than declaring an untested port compatible.
+Keep a binding table for each recovered function or field:
+
+| Binding | Evidence to record |
+| --- | --- |
+| Address and mode | Exact image hash, load address, original instruction bytes |
+| ABI | Argument widths, buffers, return convention, recovered callers |
+| State | RAM/physical storage, color order, cache and pending writes |
+| Synchronization | Task context, lock owner, resource reservation, cleanup order |
+| Validation | Static observation, executed native instructions, mocks, hardware result |
+
+Check decompiled claims against instructions and callers. A function can return
+zero while doing nothing for an unsupported property. A cached readback can hide
+an unsuccessful physical write. Missing decompiler cross-references do not prove
+there are no callers; inspect branch targets and function boundaries when needed.
+
+Keep consumption-based empty, optical near, missing cartridge, unreadable chip,
+wrong color and non-genuine classification separate. A classification string
+is not evidence of a printing ban. Compare actual paths between firmware
+revisions before claiming that a downgrade fixes a cartridge problem.
+
+## 3. Integrate a small read-only native page
+
+Trace the real route, wrapper, renderer, authentication, request body reader and
+POST dispatch. Reuse the original page and native login state. Test missing
+login, invalid method/Origin/content type, duplicate fields, oversized bodies,
+output failure and error returns through the actual surrounding wrapper.
+
+Render English native HTML controls without frameworks or external assets.
+Measure the compiled panel and container, not a standalone preview. Check its
+placement with the original page styles. A preview is local development output;
+it must not become a build or test dependency.
+
+Validate the diagnostic build on hardware through an authorized update path.
+Continue independent offline work while waiting for a physical step, but do not
+mark live integration complete from a compiled mock or successful upload.
+
+## 4. Add calibration and persistent rules separately
+
+Reuse the J5720DW counter model and transaction sequence where the target
+behavior matches. For one selected color: reserve native printer resources,
+reject stale/faulted state, snapshot all related fields, derive a representable
+counter plan, write and read back physical storage, publish coherent RAM and
+pending state, then check the original percentage getter. On failure, attempt
+verified restoration; report an uncertain restore or unlock distinctly.
+
+An object mutex alone may not exclude printing or maintenance. Trace other
+writers, callers, task ownership and nested locks. Check acquisition, release
+and cleanup results on every path. Keep blocking storage outside bounded
+IRQ/dispatch-disabled sections. Do not call a native wrapper recursively if it
+would acquire an already held nonrecursive lock.
+
+Keep calibration and rule saves separate. Label each Save button with its color
+and purpose. Selections and confirmation checkboxes do not save; refresh only
+reads. Returning to native low/empty rules does not undo a calibration and need
+not immediately change the displayed percentage.
+
+For persistent rules, trace the complete native filesystem transaction. On the
+J5730DW, closing and reading back a record succeeded while a subsequent normal
+restart lost it. The missing native commit was the cause. Tests must distinguish
+visible data from committed data and simulate restart from the latter. Check
+both values and revision after a confirmed restart: defaults can look like a
+successfully retained configuration. Multi-field EEPROM writes remain vulnerable
+to power loss even when runtime rollback works.
+
+## 5. Route maintenance through its native lifecycle
+
+A service-code table provides an inventory, not a callable web API. Recover the
+queue, task/UI setup, resource checks, asynchronous completion and error cleanup
+before exposing an operation. Never run a blocking dispatcher or low-level pump
+driver directly from HTTP. Keep undocumented entries and model restrictions
+explicit in the catalogue.
+
+Cleaning needs authenticated validated POST, an explicit action, busy/fault
+checks and protection against replay. A queued response is not proof of
+completion. Observe the actual cleaning state, return to Ready and counter
+changes. Do not retry an uncertain action automatically. Testing one normal
+clean does not validate every strength or destructive service operation.
+
+## 6. Verify the exact generated package
+
+Use three layers and state what each excludes:
+
+1. **Source tests:** parsers, arithmetic, synthetic container boundaries and
+   negative guards. These must run from a clean source checkout without HTML
+   previews, private firmware or browser sessions.
+2. **Compiled/native emulation:** execute the generated payload and relevant
+   original callers. Cover every color, normal/near transitions, stale/busy/fault
+   rejection, each storage failure, rollback, lock cleanup and replay. Record
+   which OS, bus and device functions are mocked.
+3. **Package/startup/receiver checks:** bind reports to the actual source and
+   candidate hashes, verify unchanged sections and exercise recovered startup
+   and receiver paths. A hook that stops at flash entry does not test flashing.
+
+Run existing target tests after shared-parser changes. Review the diff and its
+surrounding callers independently; fix confirmed occurrences of the same failure
+cause within scope. Passing tests and a review cover only the paths examined.
+
+For the exact J5730DW ZA image, this is an offline build/check example. Output
+paths must be new. The full suite skips private J5720DW tests unless their
+separate inputs are supplied.
+
+```sh
+uv run --no-project --with-requirements requirements-dev.txt \
+  tools/build_bh17_diagnostic.py inputs/mfc-j5730dw/D0061H_ZA.djf \
+  build/j5730dw-za --calibration
+BROTHER_BH17_IMAGE=inputs/mfc-j5730dw/D0061H_ZA.djf \
+BROTHER_BH17_CONTROL_DIR=build/j5730dw-za \
+  uv run --no-project --with-requirements requirements-dev.txt \
+  -m unittest discover -s tests -v
+uv run --no-project tools/verify_components.py
+uv run --no-project --with-requirements requirements-dev.txt \
+  tools/emulate_bh17_startup.py inputs/mfc-j5730dw/D0061H_ZA.djf \
+  build/j5730dw-za/patched-ZlibRo.bin --report build/j5730dw-za/startup.json
+uv run --no-project --with-requirements requirements-dev.txt \
+  tools/emulate_bh17_update.py inputs/mfc-j5730dw/D0061H_ZA.djf \
+  build/j5730dw-za/experimental-firmware.bin build/j5730dw-za/patched-ZlibRo.bin \
+  --report build/j5730dw-za/update.json
+```
+
+## 7. Validate transport, installation and retention independently
+
+Keep the builder offline. Before an authorized upload, check model, SPEC,
+installed version, Ready state and exact candidate/report hashes. Snapshot
+readings and saved-rule revision before changing the device. Use only the
+transport established for that receiver; USB, TCP 9100 and TFTP are not
+interchangeable simply because bytes can be sent over each.
+
+Distinguish the **candidate being sent** from the **currently running receiver**.
+Changing receiver behavior in a candidate affects later updates, after it boots.
+For J5730DW, use the documented [TFTP procedure](mfc-j5730dw-investigation.md#tftp-update-procedure-on-macos).
+For this tested legacy path, a manual power cycle after flashing is the expected
+final step: the printer remains with a frozen/black display and does not restart
+automatically. Preserve the native update completion path and follow the
+model-specific [completion procedure](mfc-j5730dw-investigation.md#manual-power-cycle-after-updating).
+A completed transfer alone does not make it safe to interrupt flashing.
+
+Record the failing phase of a network request: connect, authentication, response
+headers, body, transfer acknowledgement or post-update startup. Allow for slow
+native web responses. Check the actual route and address family. TFTP uses a
+new server UDP port after the initial request; a reply from UDP 69 alone does
+not establish that a VPN/NAT path can complete a write. A failed transport does
+not prove the candidate was rejected or installed. Never blindly resend while
+update state is uncertain.
+
+After installation, verify the authenticated page and untouched counters/rules
+before making a new change. Test one selected-color save, delayed refresh,
+confirmed restart, retained revision/values and subsequent printed consumption.
+An HTTP outage followed by recovery is not a boot marker. Use physical restart
+confirmation or independently measured boot/uptime evidence. Report remaining
+concurrency, physical I/O and recovery limits explicitly.
 
 ## Reusable LLM prompt
 
 ```text
-I own a Brother [MODEL] using [CARTRIDGE FAMILY]. It reports [FIRMWARE], SPEC
-[SPEC]. The original update SHA-256 is [HASH]. My observed issue is [SYMPTOM].
-I want real per-color consumption-counter calibration through the native web UI.
+I own a Brother [MODEL] with [CARTRIDGE FAMILY], firmware [VERSION], SPEC [SPEC].
+The original update SHA-256 is [HASH]. My symptom is [SYMPTOM]. I want [FEATURES].
+Authorized device actions: [READ / UPLOAD / CALIBRATE / PRINT / CLEAN / RESTART].
+Available connection and recovery information: [DETAILS OR UNKNOWN].
 
-Use this repository as a reference, not as an address map for my device.
-First inventory the image and prove architecture, framing, signatures and
-recovery/update constraints. Trace the native display to persistent/RAM ink
-state and the real write/reset paths. Keep an evidence table with recovered
-ABIs, side effects and unresolved questions. Do not invent function semantics.
+Read README, project instructions and docs/porting-with-llm.md. Keep existing
+model support intact. Reuse the reference parser, counter math and transaction
+structure where they match; re-derive every target-specific binding and guard.
+Do not infer capabilities or compatibility from filenames, strings or a profile.
 
-Build and test a read-only authenticated diagnostic integration before binding
-writes. For the writer, derive the native percentage inverse, native resource
-exclusion, state transitions, pending consumption and restart behavior. Keep
-all exact-source/hook/model guards. Add a separate profile and binding module.
+Maintain a private analysis handoff with evidence, hashes, active operations,
+completed checks and remaining work. Continue authorized implementation after
+research, previews and reviews. Ask only for missing physical actions or decisions
+that cannot be established from code and existing instructions. Do not repeat
+permission requests for actions already authorized.
 
-Use offline tests and compiled-payload emulation. Separate static, simulated
-and hardware evidence. Preserve private originals/logs outside the public tree.
-Do not send firmware, print jobs, persistent writes or updates to my printer
-until I explicitly authorize that particular hardware test. I will perform
-uploads myself unless I later say otherwise.
+Recover container/startup invariants and the complete native read/write lifecycle.
+Validate read-only integration, then calibration, persistent policies and any
+maintenance adapter. Keep the English native UI small. Separate counter-empty
+from cartridge faults and catalogue entries from remotely executable operations.
 
-Report concrete artifacts, their hashes, verification results, limitations and
-the smallest next hardware test. Never claim a checksum or successful transport
-proves execution or EEPROM persistence on the device.
+Test source-only behavior from a clean checkout, then the actual compiled
+payload, native callers, startup and receiver. Review surrounding failure paths.
+State all mocked dependencies and hardware gaps. Preserve exact-source, hook,
+model and version guards. Never infer installation, durability or recovery from
+successful compilation, cached readback or a completed transfer.
+
+Publish authored source, tests and sanitized documentation only. Keep firmware,
+credentials, captures, standalone HTML previews and browser artifacts ignored.
+Report implemented features, tested artifacts and genuinely remaining work.
 ```
-
-## Useful port deliverables
-
-A minimal target profile and source binding map; exact-source and byte guards;
-a reproducible offline builder; parser/model/transaction tests; an emulator with
-an allowlist of native calls; a diagnostic-first image; an explicit uploader;
-and a sanitized validation record distinguishing tested and untested behavior.

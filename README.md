@@ -26,10 +26,12 @@ model or firmware revision needs its own reverse engineering and validation.
 | Validation | Host C tests, offline package checks, compiled ARM emulation |
 
 
-No original Brother firmware, vendor updater executable, extracted image,
-ready-to-flash binary, personal printer data, or credentials are shipped.
-The repository contains source code and build tools. It is not affiliated with
-or supported by Brother.
+The Git source tree contains no original Brother firmware, vendor updater,
+extracted image, generated firmware binary, personal printer data or credentials.
+Manual [release workflows](docs/firmware-releases.md) can download the exact
+R source for the J5720DW or ZA source for the J5730DW, build and check the
+matching patch, and publish an experimental firmware pre-release. This project
+is not affiliated with or supported by Brother.
 
 ## Before building
 
@@ -181,11 +183,36 @@ transitions reject partial targets; 100% is the supported initial calibration.
 - `src/`: native web UI, request validation, counter math and exact-R bindings.
 - `tools/`: offline extraction/build/verification, emulator, explicit uploader.
 - `tests/`: firmware-independent tests and optional private-image integration tests.
-- `profiles/mfc-j5720dw-r/`: target identity and recovered legacy-prefix metadata.
+- `profiles/`: separate exact-image target identities and model-specific bindings.
 - `docs/`: architecture, firmware format, validation and porting methodology.
 - `inputs/` and `build/`: private/ignored inputs and generated artifacts.
 
 ## Porting with an LLM
+
+The experimental [MFC-J5730DW ZA port](docs/mfc-j5730dw-investigation.md)
+uses a separate exact-source builder and native bindings for SPEC `0103`.
+It reuses the request parser and counter mathematics, adds per-color calibration
+and persistent low/empty rules to the authenticated status page, and preserves
+the original compressed-stream positions and second program.
+
+Earlier calibration/rule builds booted after [IPv4 TFTP](docs/mfc-j5730dw-investigation.md#tftp-update-procedure-on-macos)
+and a physical restart.
+Selected-color calibration, normal-restart retention of calibration and saved
+rule revision, and continued consumption after printing were checked on hardware.
+This tested TFTP path requires a [manual power cycle after flashing](docs/mfc-j5730dw-investigation.md#manual-power-cycle-after-updating)
+as its normal final step; the printer does not restart automatically, and
+transfer completion alone does not prove flashing is finished.
+
+The current source also adds nine cleaning choices: Normal, Strong and Strongest
+for Black, Colors or All. The web adapter has compiled/native queue tests but
+has not yet been installed and tested on the printer. Only the existing native
+Normal/Black network command has a completed hardware cleaning test. The
+[service-code catalogue](docs/mfc-j5730dw-service-codes.md) lists 68 standard and
+36 special entries; general service codes have no remote start binding.
+
+See [Ink Control options](docs/ink-control-options.md) for the implemented Save
+behavior and remaining feature gaps. The public tree contains source and tests;
+standalone HTML previews and browser artifacts stay local.
 
 Start with [Porting to another Brother model with an LLM](docs/porting-with-llm.md).
 It provides a staged investigation workflow, a reusable prompt and required
@@ -198,6 +225,10 @@ and [Validation scope](docs/validation.md).
 
 ## Publishing and contributions
 
+To build and publish patched J5720DW R or J5730DW ZA firmware with GitHub Actions,
+follow the [release workflow guide](docs/firmware-releases.md). It explains each
+fixed target, checks, release files and remaining hardware-validation limits.
+
 Commit source only. `.gitignore` excludes vendor images, binaries, local reports,
 credentials and development environments. Review `git status` and staged files
 before pushing. Do not attach raw device dumps or unredacted logs to public issues.
@@ -208,7 +239,7 @@ To create a local Git repository and publish it yourself:
 
 ```sh
 git init -b main
-git add .
+git add README.md LICENSE .gitignore requirements-dev.txt inputs/README.md src tools tests profiles docs .github
 git diff --cached --stat
 git commit -m "Initial source release"
 git remote add origin https://github.com/YOUR_ACCOUNT/YOUR_REPOSITORY.git
