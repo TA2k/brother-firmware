@@ -3,8 +3,9 @@
 A port is a new reverse-engineering project, even when the model name looks
 similar. Use the existing code for request validation, counter mathematics and
 transaction structure. Re-derive native addresses, storage, synchronization,
-startup and update transport for the exact target image. Changing a JSON profile
-or removing a source guard does not port the firmware.
+startup and update transport for the exact target image. A profile centralizes
+the recovered bindings; it does not establish their correctness or make a
+different native ABI compatible. Keep the source guards.
 
 This repository contains two useful references:
 
@@ -162,6 +163,101 @@ wrong color and non-genuine classification separate. A classification string
 is not evidence of a printing ban. Compare actual paths between firmware
 revisions before claiming that a downgrade fixes a cartridge problem.
 
+### Reuse the cartridge patch with one target profile
+
+The cartridge patch is separate from percentage calibration, storage of the
+user's rules, and the web interface. `src/cartridge.c` contains the shared
+behavior. `profiles/mfc-j5730dw-za/cartridge.json` is the single source for its
+ZA bindings, expected instructions and response layout. `tools/cartridge_profile.py`
+generates the C bindings and installation patches from that same file; do not
+copy addresses into the shared C code or patch installer.
+
+The three hooks have separate jobs and are installed together:
+
+| Hook | Purpose |
+| --- | --- |
+| `response` | Record the original chip reply, clamp valid remaining counts, and select native counter mode for explicitly listed errors |
+| `count` | Apply Continue to the native count check and clear an eligible stored error before startup restores it |
+| `faults` | Recompute the selected old empty latch while retaining other native fault checks |
+
+A response-only clamp does not cover the native counter-mode consumption check
+or previously stored errors. Keep these responsibilities even when another
+revision uses different addresses. The shared code never writes the chip's
+remaining count; its native storage calls clear a qualifying printer-side error.
+
+For another revision with the **same recovered ABI**, copy the profile and edit
+that one file. It owns the application hash/bounds, all three hook addresses and
+prologues, the error reader/writer, error keys, color IDs/bits, presence bitmap,
+16-byte observation area, reply kinds/statuses and counter offsets/widths.
+Fallback statuses may be an empty list. Re-derive their meanings before enabling
+them: status 33 on ZA does not establish what 33 means on another target.
+
+The current adapter supports four colors, little-endian counts up to eight bytes,
+Thumb-2 hooks and the native four-byte fault layout: the low nibble identifies
+colors, the high nibble of byte 2 is counter exhaustion, and byte 3 also contains
+other high-nibble faults. A set presence bit means absent. Verify the callback
+ABIs, fault polarity, task/storage context and those semantics for the new target.
+This is not an automatic port to the J5720DW's Thumb-1/BE32 architecture or to
+an unrelated cartridge protocol; those need a different adapter.
+
+Generate the bindings after extracting the exact original application:
+
+```sh
+uv run --no-project tools/cartridge_profile.py \
+  profiles/mfc-j5730dw-za/cartridge.json \
+  build/j5730dw-za-analysis/ZlibRo.bin build/cartridge-bindings
+```
+
+This command validates the profile, application hash and original bytes, then
+writes `cartridge_target.h`. It does not build a complete update or access the
+printer. Hook continuation addresses are derived from the guarded prologue size.
+Only supported position-independent prologue instructions may be replayed;
+PC-relative loads and branches are rejected. Choose a suitable hook rather than
+disabling that check. The builder also compares the compiled replay bytes with
+the original instructions and requires the exact return jump immediately after
+them, before producing the firmware package. Extra replay instructions are rejected.
+
+Compile `src/cartridge.c` with the generated header directory and one policy
+provider implementing `cfw_cartridge_continue_colors()` from `src/cartridge.h`.
+It returns bits 0-3 for the four logical colors, or zero when policy use is
+blocked. The ZA provider is eight lines in `profiles/mfc-j5730dw-za/chip.c` and
+reads the existing saved rules. A standalone port can use a fixed mask instead;
+it does not need the calibration backend or HTML. Reserve and zero the profile's
+16-byte observation area during native startup, without overlapping other state.
+
+The target's existing builder links the payload for its verified location, keeps
+ELF function symbols (`-g` in the reference build), and uses the shared installer:
+
+```python
+from cartridge_profile import HOOK_SYMBOLS, load_profile
+
+target = load_profile(profile_directory / "cartridge.json")
+target.verify_source(original_application)
+target.write_header(output_directory / "cartridge_target.h")
+# Compile the shared module and policy provider with the target's build flags.
+target.verify_replays(payload, payload_address, symbol_address)
+changes = target.patches(
+    original_application,
+    {role: symbol_address(name) for role, name in HOOK_SYMBOLS.items()},
+    payload_address,
+    payload_address + len(payload),
+)
+```
+
+Here `symbol_address(name)` resolves a function in that compiled ELF. `changes`
+contains `(runtime_address, expected_bytes, replacement_bytes)` for the target's
+container builder. All three destinations must lie inside the appended payload.
+The complete firmware still needs the target's container, startup and update
+integration; the ZA builder deliberately remains pinned to its exact source.
+It records the profile and generator hashes with its source inputs.
+
+`tests/test_cartridge_profile.py` compiles the unchanged module for a synthetic
+second target with relocated hooks, storage and RAM, different color IDs/bits,
+reply kinds and counter offsets. It checks the fallback, count floor, error
+clearing and absence guard without any calibration or UI module. The exact-ZA
+native tests additionally exercise the original surrounding code. A synthetic
+target demonstrates reuse, not compatibility with an untested printer.
+
 ## 3. Integrate a small read-only native page
 
 Trace the real route, wrapper, renderer, authentication, request body reader and
@@ -304,6 +400,10 @@ Available connection and recovery information: [DETAILS OR UNKNOWN].
 Read README, project instructions and docs/porting-with-llm.md. Keep existing
 model support intact. Reuse the reference parser, counter math and transaction
 structure where they match; re-derive every target-specific binding and guard.
+For the compatible cartridge ABI, reuse src/cartridge.c and keep recovered
+bindings in one cartridge.json. Generate the trampolines and installer from it;
+do not spread duplicated addresses across C, Python and generated files. Keep
+the cartridge policy independent from optional percentage calibration and UI.
 Do not infer capabilities or compatibility from filenames, strings or a profile.
 
 Maintain a private analysis handoff with evidence, hashes, active operations,

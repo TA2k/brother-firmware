@@ -47,7 +47,8 @@ def prepare(source, directory, output, *, repository, commit, run_id):
     profile = ROOT / 'profiles/mfc-j5730dw-za'
     paths = [p for p in profile.glob('*.c') if p.name != 'diagnostic.c']
     paths += list(profile.glob('*.h')) + list((ROOT / 'src').glob('*.h'))
-    paths += [ROOT / 'src' / name for name in ('web_request.c', 'native_level_model.c')]
+    paths += [ROOT / 'src' / name for name in ('web_request.c', 'native_level_model.c', 'cartridge.c')]
+    paths += [profile / 'cartridge.json', ROOT / 'tools/cartridge_profile.py']
     current_sources = {str(p.relative_to(ROOT)): digest(p.read_bytes()) for p in paths}
     if manifest.get('source_files') != current_sources:
         raise ValueError('Built payload sources differ from the current checkout')
@@ -74,7 +75,7 @@ def prepare(source, directory, output, *, repository, commit, run_id):
     }
     notes = f'''**MFC-J5730DW only, SPEC 0103** | Base: `ZA2509120535`
 
-Ink calibration, per-color low/empty rules and nine cleaning choices. A [reference build passed hardware tests]({url}/blob/{commit}/docs/mfc-j5730dw-investigation.md#hardware-validation-on-2026-12-07) of installation, retained settings and Normal / Black web cleaning. Hardware results apply only to that candidate hash. Experimental; CI checks are offline.
+Ink calibration, per-color low/empty and chip-counter rules, and nine cleaning choices. Experimental; this candidate has offline validation only. See [reference hardware tests and cartridge limits]({url}/blob/{commit}/docs/mfc-j5730dw-investigation.md#hardware-validation-on-2026-12-07).
 
 Download the `.bin`, `manifest.json`, `LICENSE` and `SHA256SUMS`; verify the checksums. [Install via IPv4 TFTP]({url}/blob/{commit}/docs/mfc-j5730dw-investigation.md#tftp-update-procedure-on-macos); only the `.bin` is sent.
 

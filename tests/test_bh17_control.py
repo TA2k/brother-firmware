@@ -25,6 +25,8 @@ class ControlTests(unittest.TestCase):
         cls.directory = tempfile.TemporaryDirectory(prefix='bh17-control-')
         cls.addClassCleanup(cls.directory.cleanup)
         directory = Path(cls.directory.name)
+        from bh17_patches import CARTRIDGE_PROFILE
+        CARTRIDGE_PROFILE.write_header(directory / 'cartridge_target.h')
         linker = directory / 'control.ld'
         linker.write_text(f'''ENTRY(bh17_control_page)
 PHDRS {{ payload PT_LOAD FLAGS(5); }}
@@ -53,9 +55,11 @@ enum cfw_save_result cfw_save_level(const struct cfw_level_request *request)
                         '-ffreestanding', '-fno-builtin', '-fno-stack-protector', '-Oz', '-g',
                         '-Wall', '-Wextra', '-Werror', '-nostdlib', '-Wl,-T,' + str(linker),
                         '-Wl,--entry=bh17_control_page', '-I', str(ROOT / 'src'), '-I', str(ROOT / 'profiles/mfc-j5730dw-za'),
+                        '-I', str(directory), str(ROOT / 'src/cartridge.c'),
                         str(ROOT / 'src/web_request.c'), str(ROOT / 'profiles/mfc-j5730dw-za/control.c'),
                         str(ROOT / 'profiles/mfc-j5730dw-za/policy_request.c'),
                         str(ROOT / 'profiles/mfc-j5730dw-za/maintenance.c'),
+                        str(ROOT / 'profiles/mfc-j5730dw-za/chip.c'),
                         str(backend), '-o', str(elf)], check=True,
                        env=dict(os.environ, ZIG_GLOBAL_CACHE_DIR=str(directory / 'global'),
                                 ZIG_LOCAL_CACHE_DIR=str(directory / 'local')))
@@ -83,6 +87,7 @@ enum cfw_save_result cfw_save_level(const struct cfw_level_request *request)
                 self.u.mem_map(CONTEXT & ~4095, 4096)
                 for address in (0x40DAE000, 0x10030000, 0x10031000, 0x10032000, 0x40F8A000, 0x4283B000, 0x42161000, 0x41C00000):
                     self.u.mem_map(address, 4096)
+                self.u.mem_write(0x41c00da0, struct.pack('<4I', *options.get('chip_replies', [0] * 4)))
                 self.unit, self.http, self.buffer = STOP + 0x3000, STOP + 0x4000, STOP + 0x6000
                 self.u.mem_write(CONTEXT, struct.pack('<I', options.get('magic', 0x013106c1)))
                 self.u.mem_write(CONTEXT + 32, struct.pack('<I', self.unit))
@@ -152,6 +157,14 @@ enum cfw_save_result cfw_save_level(const struct cfw_level_request *request)
         for strength in ('Normal', 'Strong', 'Strongest'):
             for colors in ('Black', 'Colors', 'All'):
                 self.assertIn(f'>{strength} / {colors}</option>', html)
+
+    def test_native_chip_reply_diagnostics_preserve_original_status(self):
+        m = self.machine(chip_replies=[0x10500, 0x1014b, 0x10502, 0])
+        html = m.run()
+        self.assertIn('Native chip replies (before policy): Black 0 (reply 5); '
+                      'Yellow 75 (reply 1); Cyan 2 (reply 5); Magenta pending', html)
+        self.assertEqual(m.saved, [])
+        self.assertEqual(m.saved_rules, [])
 
     def test_maintenance_requires_auth_confirmation_and_strict_fields(self):
         form = dict(cfw_action='run_maintenance', cfw_job='2', cfw_token='0', cfw_confirm='1')

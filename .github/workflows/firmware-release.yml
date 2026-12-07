@@ -45,11 +45,6 @@ jobs:
           uv run --no-project --with-requirements requirements-dev.txt \
             tools/build_bh17_diagnostic.py "$BROTHER_BH17_IMAGE" \
             "$BROTHER_BH17_CONTROL_DIR" --calibration
-      - name: Test compiled payload and original native paths
-        run: |
-          uv run --no-project --with-requirements requirements-dev.txt \
-            -m unittest discover -s tests -v
-          uv run --no-project tools/verify_components.py
       - name: Verify startup and update receiver for this candidate
         run: |
           uv run --no-project --with-requirements requirements-dev.txt \
@@ -61,6 +56,11 @@ jobs:
             "$BROTHER_BH17_CONTROL_DIR/experimental-firmware.bin" \
             "$BROTHER_BH17_CONTROL_DIR/patched-ZlibRo.bin" \
             --report "$BROTHER_BH17_CONTROL_DIR/update.json"
+      - name: Test compiled payload, original native paths and release packaging
+        run: |
+          uv run --no-project --with-requirements requirements-dev.txt \
+            -m unittest discover -s tests -v
+          uv run --no-project tools/verify_components.py
       - name: Collect verified release assets
         env:
           SOURCE_REPOSITORY: ${{ github.repository }}

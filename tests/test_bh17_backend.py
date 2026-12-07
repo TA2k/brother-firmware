@@ -127,6 +127,11 @@ class BackendMachine(Machine):
                 assert not self.critical, 'Physical I/O with dispatch disabled'
             if address == 0x40473a2e and self.options.get('race'):
                 uc.mem_write(0x42213050 + 8 * self.color, struct.pack('<Q', 456))
+            if address == 0x40473a2e and self.options.get('policy_race'):
+                uc.mem_write(0x41c00d88, struct.pack('<I', 0))
+            if address == 0x40473a2e and self.options.get('late_gate'):
+                location, value = self.options['late_gate']
+                uc.mem_write(location, value)
             return super().code(uc, address, size, data)
         uc.reg_write(UC_ARM_REG_R0, result & 0xffffffff)
         uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))
@@ -175,6 +180,7 @@ int backend_test(unsigned op, uintptr_t arg, void *out)
                         '-Wall', '-Wextra', '-Werror', '-nostdlib', '-Wl,-T,' + str(linker),
                         '-Wl,--entry=backend_test', '-I', str(ROOT / 'src'), '-I', str(profile),
                         str(profile / 'backend.c'), str(profile / 'resources.c'), str(profile / 'eeprom.c'),
+                        str(profile / 'policies.c'),
                         str(ROOT / 'src/native_level_model.c'), str(dispatch), '-o', str(elf)], check=True,
                        env=dict(os.environ, ZIG_GLOBAL_CACHE_DIR=str(directory / 'global'), ZIG_LOCAL_CACHE_DIR=str(directory / 'local')))
         cls.payload, cls.entry = read_payload(elf.read_bytes())
@@ -224,6 +230,86 @@ int backend_test(unsigned op, uintptr_t arg, void *out)
                 self.assertEqual(m.writes, [])
                 self.assertEqual(m.physical, m.before)
                 self.assertEqual(m.ram_bytes(), m.initial_ram)
+
+    def test_continue_calibrates_latched_counter_empty_for_recognized_cartridge(self):
+        for color in range(4):
+            for kind in (1, 2):
+                m = self.machine(color=color, rules=16 << color)
+                m.u.mem_write(0x42835a78 + 3 - color, bytes([kind]))
+                m.u.mem_write(0x4283597e, bytes([0xf0 | (1 << color)]))
+                physical = (0, 2, 1, 3)[color]
+                m.physical[0x515] = (m.physical[0x515] & ~(3 << (2 * physical))) | (2 << (2 * physical))
+                m.u.mem_write(CACHE, bytes(m.physical))
+                expected = bytearray(m.physical)
+                expected[TOTALS[color]:TOTALS[color] + 5] = (6100).to_bytes(5, 'big')
+                expected[SENSORS[color]:SENSORS[color] + 4] = b'\0' * 4
+                expected[0x596] = 1 << physical
+                expected[0x515] &= ~(3 << (2 * physical))
+                with self.subTest(color=color, kind=kind):
+                    self.assertEqual(m.save(percent=39), 0)
+                    self.assertEqual(m.physical, expected)
+                    self.assertEqual(m.call(0x40a66140, (0, 0x11, 0x12, 0x13)[color]), 39)
+                    logical, raw = 1 << color, 8 >> color
+                    expected_flags = [15 & ~logical] + [15 & ~raw] * 3
+                    expected_flags += [1 << physical] + [0xf0 & ~(logical << 4)] * 2
+                    self.assertEqual([m.u.mem_read(a, 1)[0] for a in FLAGS], expected_flags)
+                    self.assertEqual(m.u.mem_read(0x4283597e, 1)[0] & (1 << color), 0)
+                    self.assertEqual((m.physical[0x515] >> (2 * physical)) & 3, 0)
+                    self.assertEqual(int.from_bytes(m.physical[TOTALS[color]:TOTALS[color] + 5], 'big'), 6100)
+                    for other in range(4):
+                        if other != color:
+                            self.assertEqual(m.ram_bytes()[other], m.initial_ram[other])
+                            self.assertEqual(m.physical[TOTALS[other]:TOTALS[other] + 5],
+                                             m.before[TOTALS[other]:TOTALS[other] + 5])
+                    self.assertFalse(m.locked or m.manager_locked or m.critical)
+                    self.assertEqual(m.u.mem_read(0x423674f4, 4), b'\0' * 4)
+
+    def test_counter_empty_calibration_preserves_native_stop_and_fault_guards(self):
+        for color in range(4):
+            for fault in ('native-stop', 'other-color-rule', 'no-cartridge', 'unknown-cartridge',
+                          'chip-fault', 'chip-empty', 'storage-failed'):
+                m = self.machine(color=color, rules=16 << color)
+                m.u.mem_write(0x4283597e, bytes([0xf0 | (1 << color)]))
+                if fault == 'native-stop':
+                    m.u.mem_write(0x41c00d88, struct.pack('<I', 0))
+                elif fault == 'other-color-rule':
+                    m.u.mem_write(0x41c00d88, struct.pack('<I', 16 << ((color + 1) % 4)))
+                elif fault in ('no-cartridge', 'unknown-cartridge'):
+                    m.u.mem_write(0x42835a78 + 3 - color,
+                                  bytes([0 if fault == 'no-cartridge' else 5]))
+                elif fault == 'chip-fault':
+                    m.u.mem_write(0x4283598b, bytes([8 >> color]))
+                elif fault == 'chip-empty':
+                    m.u.mem_write(0x42835b3a, bytes([0x80 >> color]))
+                else:
+                    m.u.mem_write(0x41c00d98, struct.pack('<I', 6))
+                with self.subTest(color=color, fault=fault):
+                    self.assertEqual(m.save(percent=39), 4)
+                    self.assertEqual(m.writes, [])
+                    self.assertEqual(m.physical, m.before)
+
+    def test_native_stop_during_counter_empty_calibration_rolls_back(self):
+        m = self.machine(rules=16, policy_race=True)
+        m.u.mem_write(0x4283597e, b'\xf1')
+        self.assertEqual(m.save(percent=39), 5)
+        self.assertEqual(m.physical, m.before)
+        self.assertEqual(m.ram_bytes(), m.initial_ram)
+        self.assertEqual(m.u.mem_read(0x4283597e, 1), b'\xf1')
+        self.assertFalse(m.locked or m.manager_locked or m.critical)
+
+    def test_late_fault_class_storage_or_empty_change_rolls_back(self):
+        cases = ((0x4283598b, b'\x08'), (0x42835b3a, b'\x80'),
+                 (0x41c00d98, struct.pack('<I', 6)), (0x42835a7b, b'\x05'),
+                 (0x4283597e, b'\xf0'))
+        for location, value in cases:
+            with self.subTest(location=hex(location)):
+                m = self.machine(rules=16, late_gate=(location, value))
+                m.u.mem_write(0x4283597e, b'\xf1')
+                self.assertEqual(m.save(percent=39), 5)
+                self.assertEqual(m.physical, m.before)
+                self.assertEqual(m.ram_bytes(), m.initial_ram)
+                self.assertEqual(m.u.mem_read(location, len(value)), value)
+                self.assertFalse(m.locked or m.manager_locked or m.critical)
 
     def test_every_physical_io_failure_rolls_back(self):
         reference = self.machine()

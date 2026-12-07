@@ -1,6 +1,7 @@
 #include "native_backend.h"
 #include "eeprom.h"
 #include "resources.h"
+#include "policies.h"
 
 #define BYTE(a) (*(volatile uint8_t *)(uintptr_t)(a))
 #define WORD(a) (*(volatile uint32_t *)(uintptr_t)(a))
@@ -31,6 +32,16 @@ static unsigned gated(unsigned i)
 {
     unsigned bit = 1u << i;
     return (BYTE(0x4283597e) & bit) || (BYTE(0x4283598b) & raw_bits[i]) ||
+        (BYTE(0x42835b3a) & (0x80u >> i));
+}
+
+static unsigned calibration_gated(unsigned i, unsigned allow_counter_empty)
+{
+    unsigned kind = BYTE(0x42835a78 + 3 - i);
+    if (!allow_counter_empty || bh17_rules_blocked() ||
+        !(bh17_rules_cached_packed() & (16u << i)) || (kind != 1 && kind != 2))
+        return gated(i);
+    return (BYTE(0x4283598b) & raw_bits[i]) ||
         (BYTE(0x42835b3a) & (0x80u >> i));
 }
 
@@ -85,13 +96,14 @@ static void snapshot(unsigned i, struct snapshot *s)
     s->kind[1] = BYTE(0x42835b14 + 3 - i);
 }
 
-static int unchanged(unsigned i, const struct snapshot *s)
+static int unchanged(unsigned i, const struct snapshot *s, unsigned allow_counter_empty)
 {
     struct snapshot now;
     unsigned j;
     snapshot(i, &now);
     if (s->total != now.total || s->sensor != now.sensor || s->pending != now.pending ||
-        s->kind[0] != now.kind[0] || s->kind[1] != now.kind[1] || gated(i)) return 0;
+        s->kind[0] != now.kind[0] || s->kind[1] != now.kind[1] ||
+        calibration_gated(i, allow_counter_empty)) return 0;
     for (j = 0; j < 3; ++j) if (s->fraction[j] != now.fraction[j]) return 0;
     for (j = 0; j < 7; ++j) if (s->flags[j] != now.flags[j]) return 0;
     return 1;
@@ -122,12 +134,13 @@ enum cfw_save_result cfw_save_level(const struct cfw_level_request *request)
     enum cfw_save_result result = CFW_SAVE_INVALID;
     enum bh17_eeprom_result storage;
     enum bh17_reserve_result reserved;
-    unsigned mask, i = 0, j;
+    unsigned mask, i = 0, j, allow_counter_empty;
     uint8_t counters[9], percent;
     if (!request || !request->mask_explicit) return result;
     mask = request->selected_mask;
     if (!mask || mask > 8 || (mask & (mask - 1)) || !(request->expected_mask & mask)) return result;
     while ((1u << i) != mask) ++i;
+    allow_counter_empty = bh17_rules_get().packed & (16u << i);
     result = CFW_SAVE_BUSY;
     reserved = bh17_reserve_printer(&reservation);
     if (reserved != BH17_RESERVE_OK) {
@@ -148,7 +161,8 @@ enum cfw_save_result cfw_save_level(const struct cfw_level_request *request)
     if (state.total != request->expected_total[i] || state.total != old.total || state.sensor != old.sensor)
         goto finish;
     result = CFW_SAVE_DEVICE_FAULT;
-    if (state.gated_empty || gated(i)) goto finish;
+    state.gated_empty = calibration_gated(i, allow_counter_empty) != 0;
+    if (state.gated_empty) goto finish;
     result = CFW_SAVE_INVALID;
     if (cfw_calibration_plan(&state, request->remaining[i], &plan) != CFW_NATIVE_OK ||
         (state.baseline && state.near != plan.near && request->remaining[i] != 100)) goto finish;
@@ -172,7 +186,7 @@ enum cfw_save_result cfw_save_level(const struct cfw_level_request *request)
         goto finish;
     }
     if (!bh17_critical_enter()) goto rollback;
-    if (!bh17_calibration_active() || !unchanged(i, &old)) {
+    if (!bh17_calibration_active() || !unchanged(i, &old, allow_counter_empty)) {
         if (!bh17_critical_leave()) { result = CFW_SAVE_ROLLBACK_FAILED; goto finish; }
         goto rollback;
     }

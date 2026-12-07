@@ -111,6 +111,11 @@ struct bh17_rules bh17_rules_get(void)
     return rules;
 }
 
+unsigned bh17_rules_cached_packed(void)
+{
+    return cache()->loaded ? cache()->packed : 0;
+}
+
 unsigned bh17_rules_status(void)
 {
     if (cache()->status == STORAGE_FAILED) return BH17_RULES_UNCERTAIN;

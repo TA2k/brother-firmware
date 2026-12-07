@@ -3,6 +3,7 @@
 #include "policies.h"
 #include "maintenance.h"
 #include "service_codes.h"
+#include "cartridge.h"
 
 typedef int (*output_fn)(uint32_t, const char *);
 typedef int (*auth_fn)(uint32_t, uint32_t *);
@@ -217,7 +218,8 @@ static int renderer(uint32_t context, uint32_t p2, uint32_t p3,
     if (emit(context, "</table><h3>Low and empty rules</h3>"
              "<p>Choose rules for one color, then click Save rules. Selections alone do not save. "
              "Rules take effect after Save and are reloaded on restart. Continue only while actual ink remains; "
-             "other cartridge faults still apply.</p>") != 0) return -1;
+             "Continue bypasses printer and chip counter-empty stops. "
+             "Level calibration does not write to the chip. Other cartridge faults still apply.</p>") != 0) return -1;
     if (bh17_rules_status() != BH17_RULES_OK && emit(context,
         "<p>Settings storage is unavailable or damaged. Active fallback rules are shown; "
         "check the save result before relying on persistence.</p>") != 0) return -1;
@@ -257,7 +259,18 @@ static int renderer(uint32_t context, uint32_t p2, uint32_t p3,
             emit(context, rules.packed & (16u << i) ? "Continue" : "Native stop") != 0 ||
             emit(context, "</td></tr>") != 0) return -1;
     }
-    if (emit(context, "</table><p>Resource diagnostics: task ") != 0 ||
+    if (emit(context, "</table><p>Native chip replies (before policy): ") != 0) return -1;
+    for (i = 0; i < 4; ++i) {
+        unsigned observation = cfw_chip_observation(i);
+        if ((i && emit(context, "; ") != 0) || emit(context, names[i]) != 0 ||
+            emit(context, " ") != 0) return -1;
+        if (!observation) {
+            if (emit(context, "pending") != 0) return -1;
+        } else if (number(context, observation & 255) != 0 || emit(context, " (reply ") != 0 ||
+                   number(context, (observation >> 8) & 255) != 0 || emit(context, ")") != 0) return -1;
+    }
+    if (emit(context, ". Continue uses native counter mode for configured chip reply errors. "
+             "Other read and identification errors remain active.</p><p>Resource diagnostics: task ") != 0 ||
         number(context, ((uint32_t (*)(void))(uintptr_t)0x40f8ab94)()) != 0 ||
         emit(context, ", manager ") != 0 || number(context, *(volatile uint32_t *)0x4283b844) != 0 ||
         emit(context, ", resources ") != 0 || number(context, *(volatile uint32_t *)0x42161244) != 0 ||

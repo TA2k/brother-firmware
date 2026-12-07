@@ -1,6 +1,7 @@
 """Release packaging rejects stale artifacts and excludes private build files."""
 import hashlib
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -30,7 +31,9 @@ class ReleaseTests(unittest.TestCase):
         (self.build / 'diagnostic.elf').write_bytes(b'compiler output')
         sources = {}
         for name in ('profiles/mfc-j5730dw-za/control.c', 'profiles/mfc-j5730dw-za/panel.h',
-                     'src/web_request.c', 'src/native_level_model.c', 'src/native_backend.h'):
+                     'profiles/mfc-j5730dw-za/cartridge.json', 'tools/cartridge_profile.py',
+                     'src/web_request.c', 'src/native_level_model.c', 'src/native_backend.h',
+                     'src/cartridge.c', 'src/cartridge.h'):
             p = self.root / name
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_text('test source for ' + name)
@@ -85,6 +88,7 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(manifest['release_build'], info)
         self.assertEqual(json.loads((self.build / 'manifest.json').read_text()), self.manifest)
         self.assertIn('manual power cycle', (self.output / 'RELEASE.md').read_text())
+        self.assertIn('this candidate has offline validation only', (self.output / 'RELEASE.md').read_text())
         self.assertIn('offline validation only', manifest['release_build']['hardware_validation'])
 
     def test_failed_or_stale_reports_refuse_output(self):
@@ -125,6 +129,35 @@ class ReleaseTests(unittest.TestCase):
             self.prepare()
         self.assertFalse(self.output.exists())
 
+    def test_changed_or_unrecorded_cartridge_inputs_refuse_output(self):
+        for name in ('src/cartridge.c', 'profiles/mfc-j5730dw-za/cartridge.json',
+                     'tools/cartridge_profile.py'):
+            source = self.root / name
+            before = source.read_bytes()
+            with self.subTest(name=name, change='modified'):
+                source.write_bytes(before + b' changed')
+                try:
+                    with self.assertRaisesRegex(ValueError, 'current checkout'):
+                        self.prepare()
+                    self.assertFalse(self.output.exists())
+                finally:
+                    source.write_bytes(before)
+            with self.subTest(name=name, change='unrecorded'):
+                sources = dict(self.manifest['source_files'])
+                del sources[name]
+                self.write('manifest.json', dict(self.manifest, source_files=sources))
+                try:
+                    with self.assertRaisesRegex(ValueError, 'current checkout'):
+                        self.prepare()
+                    self.assertFalse(self.output.exists())
+                finally:
+                    self.write('manifest.json', self.manifest)
+        sources = dict(self.manifest['source_files'], **{'src/unlisted.c': '0' * 64})
+        self.write('manifest.json', dict(self.manifest, source_files=sources))
+        with self.assertRaisesRegex(ValueError, 'current checkout'):
+            self.prepare()
+        self.assertFalse(self.output.exists())
+
     def test_invalid_provenance_and_existing_output_are_rejected(self):
         for args in ({'repository': 'TA2k/repo\nmalformed'}, {'commit': 'main'}, {'run_id': '0'}):
             with self.subTest(args=args), self.assertRaises(ValueError):
@@ -135,6 +168,26 @@ class ReleaseTests(unittest.TestCase):
         with self.assertRaises(FileExistsError):
             self.prepare()
         self.assertEqual(marker.read_text(), 'existing file')
+
+
+@unittest.skipUnless(os.environ.get('BROTHER_BH17_IMAGE') and os.environ.get('BROTHER_BH17_CONTROL_DIR'),
+                     'Requires private ZA source and a complete verified build')
+class CompiledReleaseTests(unittest.TestCase):
+    def test_current_build_packages_with_all_cartridge_inputs(self):
+        build = Path(os.environ['BROTHER_BH17_CONTROL_DIR'])
+        if not all((build / name).is_file() for name in ('startup.json', 'update.json')):
+            self.skipTest('Run the startup and update emulators before the release integration test')
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / 'release'
+            release.prepare(Path(os.environ['BROTHER_BH17_IMAGE']), build, output,
+                            repository='TA2k/brother-firmware', commit='1' * 40, run_id='123')
+            manifest = json.loads((output / 'manifest.json').read_text())
+            self.assertEqual((output / release.FIRMWARE_NAME).read_bytes(),
+                             (build / 'experimental-firmware.bin').read_bytes())
+            for name in ('src/cartridge.c', 'profiles/mfc-j5730dw-za/cartridge.json',
+                         'tools/cartridge_profile.py'):
+                self.assertEqual(manifest['source_files'][name],
+                                 release.digest((release.ROOT / name).read_bytes()))
 
 
 if __name__ == '__main__':

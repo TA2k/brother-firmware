@@ -337,7 +337,8 @@ policies: the near-sensor source derives its logical result from total usage,
 and `0x404d30dc` suppresses counter-derived EMPTY. The latter patch is compared
 with the original wrapper for all 256 input values, with logging on and off.
 Raw optical samples remain available in native diagnostic memory. Cartridge
-presence, chip and authentication errors retain their separate handling.
+presence, chip communication and authentication errors retain their separate
+handling. The additional chip-counter policy below extends the empty rule.
 
 Both policies default to all four colors. `--count-based-low-colors` and
 `--continue-empty-colors` independently accept `all`, `none`, or comma-separated
@@ -450,6 +451,142 @@ emulation and a real boot are separate checks.
 
 ## Cartridge checks and downgrade evidence
 
+### Chip remaining counter
+
+Percentage calibration writes the printer's native EEPROM consumption counters,
+not the cartridge chip. The separate ZA routine `0x4062f5c8` compares four
+64-bit chip remaining counts at response offsets `0x20/0x28/0x30/0x38` with 5.
+A valid response with a count of 0 through 5 sets that color's exhaustion bit
+in the high nibble of its output byte 2. The alternate status `0x46` uses native
+stored consumption thresholds instead; it is not treated as proof of exhaustion.
+
+The shared driver dispatcher `0x4094047a` copies a 184-byte payload into an
+event `0x1a5` message with an eight-byte header. Counter-update replies (kind 2)
+and startup count reads (kind 5) carry the four 64-bit remaining counts at payload
+offset `0x18`, becoming message offset `0x20`. `chip.c` now clamps each valid,
+Continue-selected count below 6 to 6 before this copy. Larger counts and other
+fields stay unchanged. Activation kinds 1 and 3 have different contents at those
+offsets, so their counts are not modified. This changes the reported value inside
+the printer, not the physical cartridge chip or the calibrated percentage.
+
+The No Cartridge path is separate from the remaining-count comparison. Startup
+decoder `0x4062f6de` turns reply `2` into the high-nibble flag in output byte 1.
+Classifier `0x404d9820` combines that flag with native sensor state and can assign
+class 0, propagated through `0x405ed0ce` and `0x405e950e` to the cartridge fault.
+Changing the numeric remaining count alone does not change this classification.
+The native driver already converts reply `2` to `0x46` in selected branches at
+`0x40944ce0` and `0x409449e0`. The new shared-dispatch hook applies that existing
+counter-mode fallback to Continue-selected colors for reply kinds 1, 2, 3 and 5.
+It also converts the observed activation reply `33` (`0x21`): the original
+driver-status table at `0x41132984`, used by `0x409400e0`, maps driver result
+`0x1c` to this status. Decoder `0x4062f2ce` treats it as a generic chip fault.
+The internal reason for driver result `0x1c` is not established; it is not proof
+of a zero counter or an authentication failure. The fallback selects existing
+counter mode without treating incomplete identification fields as valid data.
+Native stop, blocked settings storage, inactive replies and other error statuses
+preserve the original behavior. Native sensor classification is still executed.
+
+A 16-byte volatile cache at `0x41c00da0`, immediately after the rule state and
+maintenance token, records each color's original active reply status and kind
+before policy conversion. Startup clears the full extended state area. The
+authenticated native page displays these original observations under Details;
+an inactive `0xff` reply does not erase the last active observation.
+
+`chip.c` also hooks the original count routine and the shared fault aggregator at
+`0x4062ecae`. Continue clears only the selected color's exhaustion bit for native
+response status `0` or `0x46`. Aggregation recomputes the corresponding old latch
+before the original checks reassert any other faults. Native stop keeps the
+original checks. Hooking both routines covers the count callers `0x4062f6b6`
+and `0x4062f6de`, as well as activation through `0x4062f55c`, which calls the
+aggregator directly. These wrappers retain alternate-status handling and clear
+stale latches. All overwritten prologues are exact-byte guarded and replayed
+before returning to the native body. Chip transport and writes stay native.
+
+Startup `0x404d999c` calls the count path and then `0x404d89de`, which can restore
+class 5 from stored cartridge-error bytes `0x5d1/0x5d3/0x5d2/0x5d4`. The count
+wrapper clears a stored value of 1 only for a Continue-selected, physically
+present color with status 0/0x46 and no other fault bits. Native reads and writes
+perform the change; absent cartridges and unrelated faults retain the marker.
+
+Native ARM tests reproduce the original 0/5/6 boundary, exercise all 16 color
+masks and 64-bit counts, run the response/count/aggregation chain, and check stale
+exhaustion latches. The count and aggregation wrappers preserve other statuses;
+the shared dispatcher additionally converts replies `2` and `33` as described above.
+Tests execute the dispatcher through its original queue call, cover each affected
+reply kind and unchanged failed/inactive statuses and unrelated messages, and
+feed the clamped reply through the unmodified native count check. A native
+startup-decoder/classifier test reproduces class 0 before the fallback and checks
+the resulting classification for all four colors and sensor-bit combinations.
+Tests also execute the original boot-time fault restoration and the activation
+decoder/count/aggregator chain for reply 33, including Native Stop and unchanged
+activation metadata.
+
+The earlier exhaustion-bit bypass was installed and booted, with saved rules
+retained, but the user still observed No Cartridge after reinsertion. That
+device test did not resolve the reported problem. The central response floor
+candidate, SHA-256
+`c27b4e286208784bfa236bad1609dff8a8067b2472d1f2f39f1cb8fe0e1fd6a5`,
+also passed offline checks and was fully transferred on 2026-12-07. Following
+the authorized outlet power cycle, a fresh SNMP uptime confirmed boot. Repeated
+PJL reads still reported `40410` / No Cartridge (C), cartridge state 0 and
+cartridge-state error 0. All four consumption counters were unchanged. This is
+a failed test of the proposed fix, not evidence that spent-cartridge reuse works
+or proof that the chip was successfully read. The subsequent counter-mode
+fallback targets the separate classification path described above; its hardware
+result must be assessed independently.
+
+That fallback candidate (`eb67787ed19ee4e8093d361481993eae2532dd36708535d91b50e4afaed4e45d`)
+passed startup/update emulation and 166 regression tests, with eight optional
+tests skipped. The isolated web test now links the chip-diagnostics module and
+checks that the rendered status is the original reply. Transfer completed on
+2026-12-07. Following the initial outlet power cycle, the printer did not return
+normally and subsequently required the USB recovery described below. A later
+reinstall with a longer observation interval booted and reached Replace Ink (C),
+but did not enable printing. An independent review led to a
+builder guard requiring initialized rule state for chip hooks; a rebuilt package
+has byte-identical firmware and corrected capability metadata.
+
+The startup stored-fault candidate completed TFTP at 20:36:52 UTC on 2026-12-07.
+The autonomous outlet-off command followed 180.002 seconds later; power remained
+off for 30 seconds after acknowledgement. Normal model/SPEC/ZA and a fresh SNMP
+uptime confirmed boot. Cyan then reported internal class 2/error 0, while PJL
+still reported Cannot Detect (`70053`). The authenticated original-chip display
+showed Cyan reply 33/kind 1, and a 39% calibration remained blocked. The next
+candidate therefore adds the reply-33 fallback above. Neither the successful
+power cycle nor the internal class alone establishes working printing.
+
+The reply-33 candidate, SHA-256
+`5f5ea2454de42599021ba418ce636d67dc53f144a602e08548cb8c0287fe0318`,
+completed its hardware test on 2026-12-07:
+
+- TFTP acknowledged all 27,897,159 bytes in 54,487 blocks, taking 220.6 seconds.
+  Transfer completed at 20:48:57.403 UTC. The outlet-off command was sent at
+  20:51:57.544 UTC, 180.141 seconds later; power was confirmed off before the
+  30-second pause and confirmed on again at 20:52:31.656 UTC.
+- A fresh uptime and normal model/SPEC/ZA confirmed boot. Cannot Detect disappeared;
+  the initial state was Low Ink (C), ONLINE=TRUE. The authenticated page still
+  showed the original Cyan reply 33/kind 1, so the working result does not claim
+  that the underlying chip response was repaired or its counter rewritten.
+- The existing Cyan calibration saved and read back 39%. Its total consumption
+  counter changed from 563,720,583 to 201,917,263; the other colors were unchanged.
+  The saved rules remained packed value 252, revision 4. PJL returned Ready
+  (`10001`), ONLINE=TRUE.
+- One small Cyan test page completed. The printer's total and color page counters
+  each increased by one, the Cyan consumption counter increased by 39,050, the
+  host queue became empty, and Ready returned. The native percentage display
+  showed 38% after printing. This establishes actual printing
+  with the currently installed cartridge, beyond successful job submission.
+
+Sixteen compiled chip-path tests and seven compiled web tests passed, together
+with startup and update emulation. An independent Claude review found no confirmed
+code defect in the reply-33 delta and identified hardware propagation/acceptance
+as unverified at review time; the subsequent device test supplies evidence for
+this exact case. Per-color scope is intentional. Physical print quality was not
+visually assessed; cartridge reinsertion, later depletion, long-term operation
+and retention of the new 39% calibration after another restart remain untested.
+
+### Identification and version comparison
+
 ZA contains explicit non-genuine classification paths: `0x404d9dd8` distinguishes
 chip-reported status, refill detection and decrement-counter reset, with
 `CART_NONGENUINE` diagnostics. `0x404d9cde` checks a per-color low-ink count and
@@ -462,8 +599,9 @@ additional cartridge fields against allowed table values (`0x4062ef28`). The
 complete meaning of those masks and table values remains unresolved. Aggregated faults reach
 `0x4062ecae`, which sets persistent `set_cart_icerr` state and per-color bits
 at `0x4283598b`. `0x404d4ab2` consumes those bits to set empty state and can
-persist it at logical address `0x515`. The producer of the chip response and
-any cryptographic authentication protocol have not been recovered.
+persist it at logical address `0x515`. The chip response producers and their
+shared dispatcher are now mapped; any cryptographic authentication protocol
+remains unresolved.
 
 The independently signature-checked V2009141632 source also contains the
 non-genuine/refill/reset diagnostics. Its status decoder at `0x40620f16` has
@@ -636,8 +774,10 @@ mode flag and completion loop; they do not establish the live program counter.
 No custom watchdog call, interrupt-mask change or build identifier is included.
 
 1. Keep the printer powered throughout transfer and any displayed update progress.
-2. A complete TFTP transfer confirms receipt only, not flash completion. Wait for
-   the device's update phase to finish; do not use a timer alone as proof.
+2. A complete TFTP transfer confirms receipt only, not flash completion. The
+   selected observation interval is **3 minutes after the full
+   transfer completes**. Check the display during that interval. This is the
+   requested workflow timing, not a verified external flash-completion signal.
 3. This path currently has no verified external flash-completion signal.
    If completion is uncertain, leave power connected. A frozen/black display
    or a wait of over eight minutes does not prove completion. Do not interrupt
@@ -714,3 +854,83 @@ writes. A one-page print under the installed custom build increased the device
 page count and all four consumption counters without cartridge error codes.
 Cyan moved from 50% to 49% at the integer display boundary. This establishes
 processed-page consumption, not visual print quality or physical ink quantity.
+
+## USB recovery from the striped loading screen
+
+The exact-model [service manual SM-FAX173](https://www.ifixit.com/Document/OZOgF4AWdYWWYSyi/brother-mfc-j2330dw-j2730dw-j5330dw-j5335dw-j5730dw-j5830dw-j5930dw-service-manual.pdf)
+shows the alternating vertical stripe pattern on printed page 4-4 (PDF page 259)
+as the final firmware-loading-mode screen. Pages 4-3 and 4-4 specify a UPD file
+sent through the maintenance USB printer. This is distinct from the normal
+maintenance-mode-28 USB-stick workflow on page 5-17.
+
+On 2026-12-07, the operator supplied the matching striped-screen photo and
+connected USB. Read-only USB inspection returned `04f9:0152` and
+`MFG:Brother;CMD:HBP;MDL:BHL2-Maintenance;CLS:PRINTER;`. Interface 0, alternate 0
+was printer class 7/1/2 with bulk OUT `0x01` and IN `0x82`, both 64-byte maximum
+packets. The normal Mac Firmware Update Tool reported that it could not find a
+machine. These descriptors identify the maintenance transport, not the exact
+physical model; the operator's model label was checked separately.
+
+The verified original `D0061H_ZA.djf` contains the recovery stream at byte 143
+through byte 27,897,186 inclusive. `UpdRom1Offset` is relative to that start, and
+`UpdProgramFileSize` describes its last-byte offset. Extracting these unchanged
+bytes gives a 27,897,044-byte UPD with SHA-256:
+
+```text
+a9680cb232c4d04abfe060bb8063c32592d311396c3ade4d9e757312b295e883
+```
+
+The exact source hash, source signature, frame checksums, ROM0 checksum, ROM1
+checksum and these boundaries were verified before sending. The recovery stream
+omits the outer PJL command, model/CRC wrapper and outer signature; its firmware
+contents are original. This is extraction, not a filename change or a new patch.
+The hardware result below establishes acceptance for this exact model, source
+and loader state.
+
+One direct USB bulk transfer completed without issuing a USB reset, configuration
+change, partial-write retry or outlet power-cycle command. Its recorded times were:
+
+| Event | UTC on 2026-12-07 |
+| --- | --- |
+| Recovery preparation/transfer record started | 19:37:07 |
+| All 27,897,044 bytes transferred | 19:37:36 |
+| First recorded normal USB identity `04f9:03d5` / MFC-J5730DW | 19:39:46 |
+
+The operator observed stripes moving left and right during recovery and then
+confirmed that the printer returned and worked. A fresh model/SPEC/ZA query and
+SNMP uptime confirmed the running printer. The first recorded normal detection
+was about **2:10 after transfer**, or **2:39 after the transfer record started**.
+Polling did not measure the exact internal flash-completion instant. The
+cartridge problem remained separate: the restored original reported Cyan Cannot
+Detect (`70053`), with the same consumption counters as before.
+
+The operator initially selected **2:30 after complete transfer** for TFTP
+observation, then changed the instruction to an autonomous power cycle after
+**3 minutes**, followed by 30 seconds without power and a boot check. This timing
+applies only to a successful, complete transfer, never to a partial or failed
+transfer or known active update progress. It is an operator instruction, not a
+new display observation or a verified flash-completion signal.
+A previous cycle had been initiated
+only about 41 seconds after transfer; interrupted flashing is a plausible cause
+of the subsequent loading-mode state, not a proven diagnosis. Recovery USB and
+TFTP have different completion behavior. Moving stripes or any displayed update
+progress must not be interrupted regardless of the chosen interval.
+
+`tools/prepare_bh17_recovery.py` reproduces the verified original extraction;
+`tools/transfer_bh17_recovery.py` inspects by default and sends only with explicit
+physical model confirmation, a new report and the observed maintenance USB
+identity. It accepts only bytes identical to the pinned original source stream.
+Both public tools also pin the hardware-tested payload size and SHA-256. The
+hardware transfer used a private helper; the public CLI refactor was checked with
+mock USB success, enumeration, partial-write, interruption and report-failure paths,
+plus an exact-source extraction comparison. It has not had a separate hardware
+recovery run. Only this model with SPEC `0103` was tested.
+
+The following modified-firmware reinstall completed TFTP at 19:50:17 UTC.
+After the selected 150-second observation and a fresh no-progress display
+confirmation, the outlet-off command was sent at 19:52:48 UTC (151 seconds later).
+Power was restored after 30 seconds of confirmed off state. A fresh uptime and
+normal identity confirmed boot; saved rules remained at revision 4. The cartridge
+fault changed to Replace Ink (C), and printing remained blocked. This observation
+does not validate a universal flashing duration or solve the cartridge problem.
+See the [README recovery procedure](../README.md#recover-a-j5730dw-showing-vertical-stripes).

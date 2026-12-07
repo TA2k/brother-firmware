@@ -7,6 +7,13 @@ A visibly full cartridge can still enter the printer's low-ink state. This
 project adds per-color calibration from **1% to 100%** and updates the native
 consumption/sensor counters. Both builds support consumption-based low-ink
 detection. The J5730DW also has persistent low/empty rules for each color.
+Its current Continue rule also clamps valid chip remaining-count replies to at
+least 6, bypasses the separate chip-counter exhaustion check and selects native
+counter mode for chip replies 2 and 33. On the tested J5730DW, the reply-33 fix
+removed Cyan's Cannot Detect fault, allowed calibration to 39%, and completed a
+color test page with consumption counting. Reinsertion and long-term operation
+with this fix have not yet been tested.
+Percentage calibration does not write the chip.
 
 **Use only the package for your exact model and SPEC.** The two models use
 different firmware formats, native bindings and update procedures. Other models
@@ -22,7 +29,7 @@ or source revisions need their own reverse engineering and validation.
 | Low/empty behavior | Consumption-based low detection and counter-based EMPTY suppression | Persistent low/empty rules, selectable per color |
 | Cleaning controls | Not included | Normal, Strong and Strongest for Black, Colors or All; Normal / Black web cleaning hardware-tested |
 | Update procedure | Guarded TCP 9100 uploader | Tested IPv4 TFTP path, followed by manual power cycle after flashing |
-| Validation | Host C tests, container checks and ARM emulation; current English build not hardware-tested | Hardware-tested release: TFTP installation, power-cycle boot, retained counters/rules, Normal / Black web cleaning and replay rejection; earlier calibration/printing tests |
+| Validation | Host C tests, container checks and ARM emulation; current English build not hardware-tested | Hardware-tested reference builds: TFTP installation, power-cycle boot, retained counters/rules, Normal / Black web cleaning and replay rejection; calibration/printing tests. New builds receive offline validation |
 
 Both interfaces use the authenticated native status page at
 `http://PRINTER_ADDRESS/general/status.html`, with one color per calibration save.
@@ -258,6 +265,8 @@ inspection files. Use the [documented IPv4 TFTP procedure](docs/mfc-j5730dw-inve
 This tested path needs a manual power cycle **after flashing has finished**.
 Transfer completion, a frozen/black display or elapsed time alone does not
 establish that it is safe to disconnect power; follow the linked procedure.
+The selected post-transfer observation interval is **3 minutes**,
+measured from the completed transfer. Never interrupt displayed update progress.
 
 After boot, sign in at `http://PRINTER_ADDRESS/general/status.html`. Calibration
 and rule changes have separate Save buttons for each color. Selecting options or
@@ -265,6 +274,78 @@ confirmation boxes does not save; refreshing only reads. See
 [Ink Control options](docs/ink-control-options.md) for the controls and persistence
 checks, and the [investigation](docs/mfc-j5730dw-investigation.md) for hardware
 validation and remaining gaps.
+
+### Recover a J5730DW showing vertical stripes
+
+The alternating vertical stripes shown in the service manual's firmware-loading
+mode are a recovery screen. On the tested printer, USB reported
+`04f9:0152` / `BHL2-Maintenance`; the normal Mac Firmware Update Tool could not
+find it. Direct USB recovery with the original ZA firmware restored normal boot
+on 2026-12-07. This restores Brother's original firmware, without Ink Control.
+
+Connect a USB cable directly to the computer. Prepare the recovery file from the
+exact original ZA image, then inspect it without sending:
+
+```sh
+uv run --no-project tools/prepare_bh17_recovery.py \
+  inputs/mfc-j5730dw/D0061H_ZA.djf build/j5730dw-recovery
+uv run --no-project tools/transfer_bh17_recovery.py \
+  inputs/mfc-j5730dw/D0061H_ZA.djf build/j5730dw-recovery
+```
+
+The extractor verifies the pinned original, signature and internal checksums,
+then copies its unchanged embedded update stream into
+`MFC-J5730DW_ZA2509120535_original-recovery.upd`. Merely renaming a DJF file is
+not this conversion. The original image is not included in the repository.
+
+For the tested macOS USB path, install `libusb` if needed (`brew install libusb`),
+close the vendor updater, confirm the physical model label, and send once:
+
+```sh
+uv run --no-project --with pyusb tools/transfer_bh17_recovery.py \
+  inputs/mfc-j5730dw/D0061H_ZA.djf build/j5730dw-recovery \
+  --send-original --confirm-model MFC-J5730DW \
+  --report build/j5730dw-recovery/transfer.json
+```
+
+The maintenance USB name is generic and cannot verify the physical model. The
+sender requires one Brother USB device with the tested maintenance interface;
+it rejects altered recovery bytes and stops on a failed or partial write.
+The service manual also documents Windows FILEDG32 with the Brother Maintenance
+USB Printer driver for sending the UPD file.
+
+**Leave power and USB connected while the stripes move.** In the recorded
+recovery, 27,897,044 bytes took about 29 seconds to transfer. The first recorded
+normal USB detection was **2 minutes 10 seconds after transfer completion**;
+normal boot with original ZA was confirmed. Cyan Cannot Detect remained, so
+this recovery did not establish working cartridge detection or printing.
+That observation bounds this recovery's completion time; it is not an exact
+measurement of flash duration or a guarantee for TFTP. The **3-minute** interval above
+is the selected TFTP observation period; active progress always means keep waiting.
+
+After recovery, check the normal display and query the model, SPEC `0103` and
+firmware `ZA2509120535` with the identification command above. Normal USB identity
+on the tested printer was `04f9:03d5`. The public recovery sender reproduces the
+bytes and transport used by the private helper in that recovery; its refactored
+CLI has mock transport tests, not a separate hardware recovery run.
+
+If sending fails, preserve the report. `bytes_sent` counts confirmed bytes and
+can be a lower bound after a USB error. Before `transfer_started`, fix the reported
+problem and use a new report filename for another attempt. After transfer starts,
+an error or interruption leaves the loader state uncertain: do not automatically
+resend or power-cycle. Keep power and USB connected while stripes or progress move.
+Manual retry after an interrupted or partial transfer has not been tested here.
+A completed transfer without a subsequent normal boot needs further diagnosis;
+there is no tested automatic retry for that case. The TFTP 3-minute power-cycle interval
+does not apply to USB recovery. If preparation fails, use a fresh output directory;
+the sender rejects incomplete or altered files.
+
+A **USB stick** is a separate method requiring the normal maintenance menu:
+place the original model-matching `.djf` in a top-level `BROTHER` folder, enter
+maintenance mode **28**, select the file and press **Mono Start**. This menu-based
+method is documented in the exact-model service manual but was not hardware-tested
+here and is not the procedure used for the striped recovery screen. See
+[recovery details and source](docs/mfc-j5730dw-investigation.md#usb-recovery-from-the-striped-loading-screen).
 
 ## Repository layout
 
@@ -283,7 +364,7 @@ It reuses the request parser and counter mathematics, adds per-color calibration
 and persistent low/empty rules to the authenticated status page, and preserves
 the original compressed-stream positions and second program.
 
-The [published ZA build passed hardware tests on 2026-12-07](docs/mfc-j5730dw-investigation.md#hardware-validation-on-2026-12-07):
+The [ZA reference build passed hardware tests on 2026-12-07](docs/mfc-j5730dw-investigation.md#hardware-validation-on-2026-12-07):
 [IPv4 TFTP installation](docs/mfc-j5730dw-investigation.md#tftp-update-procedure-on-macos),
 power-cycle boot, retained counters and saved rule revision, and authenticated
 Normal / Black web cleaning with replay rejection. Earlier builds also verified
@@ -304,7 +385,11 @@ behavior and remaining feature gaps. The public tree contains source and tests;
 standalone HTML previews and browser artifacts stay local.
 
 Start with [Porting to another Brother model with an LLM](docs/porting-with-llm.md).
-It provides a staged investigation workflow, a reusable prompt and required
+The reusable cartridge patch has a [single target profile](docs/porting-with-llm.md#reuse-the-cartridge-patch-with-one-target-profile)
+for its addresses, original instructions and data layout. Its shared logic is
+independent of percentage calibration and the web interface. Compatible revisions
+reuse it with recovered bindings; other native ABIs still need their own adapter.
+The guide provides a staged investigation workflow, a reusable prompt and required
 hardware-validation checkpoints. The existing absolute addresses, sensor
 polarity, locks, storage IDs and update path must all be re-derived for a new
 target; removing source guards is not a substitute for doing that work.

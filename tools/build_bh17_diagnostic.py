@@ -13,6 +13,8 @@ from extract_bh17 import inspect, SOURCE_SHA256
 from bh17_layout import APPLICATION_LIMIT, rebuild_rom0
 from repack_bh17 import build_candidate
 from bh17_patches import counter_empty_patch, suppress_counter_empty, calibration_patches
+from bh17_patches import CARTRIDGE_PROFILE, CARTRIDGE_PROFILE_PATH
+from cartridge_profile import HOOK_SYMBOLS
 
 ROOT = Path(__file__).resolve().parents[1]
 RO_BASE = 0x40433E00
@@ -102,8 +104,10 @@ def build(source, output, zig, *, counter_empty=False, calibration=False,
     if calibration:
         counter_empty = continue_empty_mask != 0
         sources = [profile / name for name in ('control.c', 'backend.c', 'eeprom.c', 'resources.c', 'sensor.c',
-                                               'policies.c', 'policy_request.c', 'maintenance.c')]
-        sources += [ROOT / 'src' / name for name in ('web_request.c', 'native_level_model.c')]
+                                               'policies.c', 'policy_request.c', 'maintenance.c', 'chip.c')]
+        sources += [ROOT / 'src' / name for name in ('web_request.c', 'native_level_model.c', 'cartridge.c')]
+        CARTRIDGE_PROFILE.verify_source(ro)
+        CARTRIDGE_PROFILE.write_header(output / 'cartridge_target.h')
     linker = output / 'diagnostic.ld'
     linker.write_text(f'''ENTRY({entry_name})
 PHDRS {{ payload PT_LOAD FLAGS(5); }}
@@ -121,11 +125,12 @@ SECTIONS {{
                '-mthumb', '-mfloat-abi=soft', '-ffreestanding', '-fno-builtin',
                '-fno-stack-protector', '-fno-unwind-tables', '-fno-asynchronous-unwind-tables',
                '-Wall', '-Wextra', '-Werror', '-Oz', '-nostdlib', '-Wl,-T,' + str(linker),
-               '-Wl,--entry=' + entry_name, '-I', str(ROOT / 'src'), '-I', str(profile)]
+               '-Wl,--entry=' + entry_name, '-I', str(ROOT / 'src'), '-I', str(profile), '-I', str(output)]
     if calibration:
         command += ['-g', '-Wl,-u,cfw_count_based_sensor', '-Wl,-u,bh17_counter_flags',
                     f'-DBH17_COUNT_BASED_LOW_MASK={count_based_low_mask}u',
                     f'-DBH17_CONTINUE_EMPTY_MASK={continue_empty_mask}u']
+        command += ['-Wl,-u,' + symbol for symbol in HOOK_SYMBOLS.values()]
     command += [str(path) for path in sources] + ['-o', str(elf)]
     environment = dict(os.environ, ZIG_GLOBAL_CACHE_DIR=str(output / 'zig-global'),
                        ZIG_LOCAL_CACHE_DIR=str(output / 'zig-local'))
@@ -135,9 +140,13 @@ SECTIONS {{
         raise ValueError('Payload overlaps startup or initialized writable memory')
     changes = []
     if calibration:
+        symbol = lambda name: function_symbol(elf.read_bytes(), name)
+        CARTRIDGE_PROFILE.verify_replays(payload, PAYLOAD_BASE, symbol)
         changed, changes = calibration_patches(
             ro, function_symbol(elf.read_bytes(), 'cfw_count_based_sensor'), continue_empty_mask,
-            rules_entry=function_symbol(elf.read_bytes(), 'bh17_counter_flags'))
+            rules_entry=function_symbol(elf.read_bytes(), 'bh17_counter_flags'),
+            chip_entries={name: symbol(entry) for name, entry in HOOK_SYMBOLS.items()},
+            payload_bounds=(PAYLOAD_BASE, PAYLOAD_BASE + len(payload)))
         patched = bytearray(changed)
     elif counter_empty:
         patched = bytearray(suppress_counter_empty(ro))
@@ -164,6 +173,7 @@ SECTIONS {{
     source_inputs = sources + [profile / 'panel.h']
     if calibration:
         source_inputs = sources + sorted(profile.glob('*.h')) + sorted((ROOT / 'src').glob('*.h'))
+        source_inputs += [CARTRIDGE_PROFILE_PATH, ROOT / 'tools/cartridge_profile.py']
     manifest = {
         'profile_id': 'mfc-j5730dw-za-research', 'source_sha256': SOURCE_SHA256,
         'source_firmware': 'ZA2509120535', 'firmware_image': True, 'flashable': False,
@@ -200,6 +210,7 @@ SECTIONS {{
         manifest['limitations'].append(
             'Counter-derived EMPTY is suppressed for the selected colors; physical ink must be checked by the operator')
     if calibration:
+        manifest['cartridge_profile'] = str(CARTRIDGE_PROFILE_PATH.relative_to(ROOT))
         manifest['feature'] = 'authenticated-ink-control-with-persistent-policies-and-head-cleaning'
         manifest['legacy_update_restart'] = 'Manual restart; original ZA receiver completion is unchanged'
         manifest['maintenance'] = {
@@ -215,6 +226,14 @@ SECTIONS {{
             'files': ['A:\\inkrule0.dat', 'A:\\inkrule1.dat'],
             'count_based_low_mask': count_based_low_mask,
             'continue_empty_mask': continue_empty_mask,
+            'chip_counter_empty': 'Follows each color\'s Continue / Native stop rule',
+            'chip_remaining_floor': CARTRIDGE_PROFILE.protocol['minimum_remaining'],
+            'chip_reply_fallback': {
+                'statuses': CARTRIDGE_PROFILE.protocol['fallback_statuses'],
+                'counter_status': CARTRIDGE_PROFILE.protocol['counter_status'],
+                'reply_kinds': CARTRIDGE_PROFILE.protocol['active_kinds'],
+                'original_observations_preserved': True,
+            },
             'colors': {color: {
                 'low_ink_source': 'counter' if count_based_low_mask & (1 << i) else 'native',
                 'calculated_empty': 'continue' if continue_empty_mask & (1 << i) else 'native',
@@ -223,6 +242,7 @@ SECTIONS {{
         manifest['limitations'] += [
             'Normal/Black native PJL and web cleaning have hardware evidence for recorded builds; other cleaning choices have only offline validation',
             'A new candidate does not inherit hardware validation from a different candidate hash',
+            'Chip-counter exhaustion bypass and profile-selected reply fallback require separate cartridge hardware validation; other chip errors remain native',
             'Live policies use native flash files; retention was tested on recorded builds, not automatically on each new build',
             'Native printer operation reservation covers examined clients; autonomous maintenance and interrupt paths are not proven excluded',
             'EEPROM writes are not power-loss atomic; real persistence and recovery require hardware validation',

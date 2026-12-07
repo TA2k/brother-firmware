@@ -8,7 +8,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
-from bh17_patches import BASE, COUNTER_EMPTY_PATCH, suppress_counter_empty, counter_empty_patch
+from bh17_patches import BASE, COUNTER_EMPTY_PATCH, suppress_counter_empty, counter_empty_patch, calibration_patches
 from build_bh17_diagnostic import color_mask, build
 import argparse
 from extract_bh17 import inspect
@@ -18,6 +18,13 @@ DEPENDENCIES = importlib.util.find_spec('unicorn') is not None
 
 
 class CounterGuardTests(unittest.TestCase):
+    def test_chip_hooks_require_initialized_rule_state(self):
+        names = ('count', 'faults', 'response')
+        for mask in range(1, 8):
+            entries = {name: BASE + 1 for i, name in enumerate(names) if mask & (1 << i)}
+            with self.subTest(entries=entries), self.assertRaisesRegex(ValueError, 'initialized rule state'):
+                calibration_patches(b'', BASE + 1, chip_entries=entries)
+
     def test_rejects_foreign_or_already_modified_source(self):
         with self.assertRaisesRegex(ValueError, 'original ZA'):
             suppress_counter_empty(b'foreign')

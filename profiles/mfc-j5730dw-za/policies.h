@@ -27,6 +27,7 @@ struct bh17_rule_request {
     struct bh17_rules expected;
 };
 struct bh17_rules bh17_rules_get(void);
+unsigned bh17_rules_cached_packed(void);
 enum bh17_rules_result bh17_rules_save(const struct bh17_rule_request *);
 unsigned bh17_rules_status(void);
 int bh17_rules_blocked(void);
