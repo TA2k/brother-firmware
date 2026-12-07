@@ -72,40 +72,15 @@ def prepare(source, directory, output, *, repository, commit, run_id):
         'manifest.json': (json.dumps(release_manifest, indent=2) + '\n').encode(),
         'LICENSE': (ROOT / 'LICENSE').read_bytes(),
     }
-    notes = f'''# Experimental MFC-J5730DW ZA firmware
+    notes = f'''**MFC-J5730DW only, SPEC 0103** | Base: `ZA2509120535`
 
-Target: **MFC-J5730DW, SPEC 0103**, source firmware **ZA2509120535**.
-Do not use this package on another model or SPEC.
+Ink calibration, per-color low/empty rules and nine cleaning choices. Experimental; CI checks are offline. Web cleaning controls are not yet hardware-tested.
 
-Built from [{commit}]({url}/commit/{commit}).
-[Workflow run]({url}/actions/runs/{run_id}).
-Candidate SHA-256: `{manifest['candidate_sha256']}`.
+Download the `.bin`, `manifest.json`, `LICENSE` and `SHA256SUMS`; verify the checksums. [Install via IPv4 TFTP]({url}/blob/{commit}/docs/mfc-j5730dw-investigation.md#tftp-update-procedure-on-macos); only the `.bin` is sent.
 
-This build includes per-color ink calibration, persistent low/empty rules,
-nine cleaning choices and the service-code catalogue. General service codes
-have no remote start binding. The current web cleaning adapter still needs
-its own hardware test; this workflow tests no physical printer.
+A **manual power cycle after flashing** is required. Transfer completion, a frozen/black display or elapsed time alone does not prove flashing has finished. Leave power connected during update progress or if uncertain.
 
-Checks cover the pinned manufacturer source, full container reconstruction,
-compiled/native tests, startup and receiver emulation. Physical flash writes,
-full boot and recovery are outside those checks. The manifest's experimental
-validation flags remain unchanged. This is not a manufacturer-signed update.
-
-Use only the documented [TFTP procedure]({url}/blob/{commit}/docs/mfc-j5730dw-investigation.md#tftp-update-procedure-on-macos).
-The tested legacy path requires a **manual power cycle after flashing**.
-It currently exposes no verified external flash-completion signal. Transfer
-completion, a frozen/black display and elapsed time alone do not prove flashing
-has ended. Keep power connected if completion is uncertain or update progress
-is displayed. See the linked procedure before using the package.
-
-Download `{FIRMWARE_NAME}`, `manifest.json`, `LICENSE` and `SHA256SUMS`.
-Verify the files with `sha256sum -c SHA256SUMS` on Linux or
-`shasum -a 256 -c SHA256SUMS` on macOS. Only the `.bin` is sent to the printer;
-use its full filename as the local file in the linked TFTP procedure.
-
-This package incorporates Brother firmware. The project's MIT license covers
-its original patch code, not manufacturer content, and does not grant rights
-to redistribute that content. See [licensing scope]({url}/blob/{commit}/docs/licensing.md).
+[Source]({url}/commit/{commit}) | [Build]({url}/actions/runs/{run_id}) | [MIT license: patch code only]({url}/blob/{commit}/docs/licensing.md)
 '''.encode()
     data['SHA256SUMS'] = ''.join(f'{digest(data[name])}  {name}\n'
                                for name in sorted(data)).encode()

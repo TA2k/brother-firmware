@@ -77,44 +77,16 @@ def prepare(source, directory, output, *, repository, commit, run_id):
         'manifest.json': (json.dumps(release_manifest, indent=2) + '\n').encode(),
         'LICENSE': (ROOT / 'LICENSE').read_bytes(),
     }
-    notes = f'''# Experimental MFC-J5720DW R firmware
+    notes = f'''**MFC-J5720DW only, SPEC 0003** | Base: `R2401191337:F58C`
+Required installed: **{manifest['required_installed_firmware']}** | New version: `{manifest['candidate_firmware']}`
 
-Target: **MFC-J5720DW, SPEC 0003**, original source **R2401191337:F58C**.
-Required currently installed version: **{manifest['required_installed_firmware']}**.
-Candidate version: **{manifest['candidate_firmware']}**.
-The filename identifies the original source firmware; the installed-version
-requirement is recorded separately in the manifest.
-Do not use this package on another model, SPEC or installed firmware version.
+Ink calibration, consumption-based low detection and counter-based EMPTY suppression.
 
-Built from [{commit}]({url}/commit/{commit}).
-[Workflow run]({url}/actions/runs/{run_id}).
-Candidate SHA-256: `{digest(candidate)}`.
+Download the `.bin`, `manifest.json`, `LICENSE` and `SHA256SUMS`; verify the checksums. [Install via TCP 9100]({url}/blob/{commit}/README.md#4-review-and-upload-explicitly); only the `.bin` is sent.
 
-This build adds English per-color ink calibration and consumption-based low-ink
-detection. It retains the R counter-based EMPTY patch. Other cartridge and
-sensor fault gates can still stop printing. It does not include the J5730DW's
-per-color policy switches or cleaning controls.
+Experimental: this English build has not been tested on hardware. Transfer completion is not flash completion. Do not interrupt update progress.
 
-Checks cover the exact original source, container reconstruction and checksums,
-host C tests and compiled ARM payload emulation with mocked native devices.
-This English build has not been tested on hardware. Emulation does not establish
-physical storage persistence, update acceptance, flash completion or boot.
-The manifest's validation limits are retained. This is not a manufacturer-signed update.
-
-Download `{FIRMWARE_NAME}`, `manifest.json`, `LICENSE` and `SHA256SUMS`
-into one directory. Only the `.bin` is sent to the printer. Verify the files with
-`sha256sum -c SHA256SUMS` on Linux or `shasum -a 256 -c SHA256SUMS` on macOS.
-Use the matching repository checkout's `tools/transfer_firmware.py DIRECTORY`
-to inspect the package offline. Follow the [upload instructions]({url}/blob/{commit}/README.md#4-review-and-upload-explicitly)
-for an explicit transfer using `--host`, `--send` and `--report`. The uploader
-checks the live model, SPEC and installed version before sending over TCP 9100.
-There is no automatic retry. Transfer completion does not prove flashing is
-finished. The J5730DW TFTP and power-cycle observations do not establish this
-model's completion procedure. Never interrupt displayed update progress.
-
-This package incorporates Brother firmware. The project's MIT license covers
-its original patch code, not manufacturer content, and does not grant rights
-to redistribute that content. See [licensing scope]({url}/blob/{commit}/docs/licensing.md).
+[Source]({url}/commit/{commit}) | [Build]({url}/actions/runs/{run_id}) | [MIT license: patch code only]({url}/blob/{commit}/docs/licensing.md)
 '''.encode()
     data['SHA256SUMS'] = ''.join(f'{digest(data[name])}  {name}\n'
                                for name in sorted(data)).encode()

@@ -107,7 +107,7 @@ jobs:
           PUBLIC_ASSETS=$(printf '%s\n' "$FIRMWARE_FILE" manifest.json LICENSE SHA256SUMS | LC_ALL=C sort)
           gh release create "$RELEASE_TAG" \
             --target "$SOURCE_COMMIT" --draft --prerelease --latest=false \
-            --title "MFC-J5720DW R Ink Control ($RELEASE_TAG)" \
+            --title "MFC-J5720DW R Ink Control" \
             --notes-file RELEASE.md \
             "$FIRMWARE_FILE" manifest.json LICENSE SHA256SUMS
           test "$(gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name' | LC_ALL=C sort)" = "$PUBLIC_ASSETS"
