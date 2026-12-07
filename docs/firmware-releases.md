@@ -34,9 +34,10 @@ The read-only build and separate write-enabled publishing jobs use the same
 checksum-before-publication procedure described below for the ZA workflow.
 There is no release on an ordinary push or pull request.
 
-The seven R assets are `firmware.bin`, `manifest.json`,
-`emulation-verification.json`, `BUILD.json`, `RELEASE.md`, `LICENSE` and
-`SHA256SUMS`. Download them together and verify the checksums. Inspect the package
+The four R downloads are `MFC-J5720DW_R2401191337-F58C_ink-control.bin`,
+`manifest.json`, `LICENSE` and `SHA256SUMS`. Download them together and verify
+the checksums. Emulation runs during the build; report files are not published. The manifest
+records source commit and run provenance in `release_build`. Inspect the package
 with `tools/transfer_firmware.py DIRECTORY` from the matching source checkout;
 follow the [explicit upload instructions](../README.md#4-review-and-upload-explicitly)
 for TCP 9100 transfer. No ELF, original image or expanded firmware is released.
@@ -100,16 +101,13 @@ the workflow does not overwrite or automatically delete it.
 
 | File | Purpose |
 | --- | --- |
-| `experimental-firmware.bin` | Complete patched legacy update container |
-| `manifest.json` | Candidate, source and application hashes; features and limits |
-| `startup.json` | Native startup emulation result for this application |
-| `update.json` | Native receiver emulation result for this package |
-| `BUILD.json` | Target, source commit and workflow-run provenance |
-| `RELEASE.md` | Target restrictions, update instructions and licensing scope |
+| `MFC-J5730DW_ZA2509120535_ink-control.bin` | Complete patched legacy update container |
+| `manifest.json` | Candidate filename and hashes; features, limits and build provenance |
 | `LICENSE` | MIT notice for this project's own code, not manufacturer content |
 | `SHA256SUMS` | SHA-256 checksums for all other assets |
 
-Download all eight files into one directory. Verify them with
+Download all four files into one directory. Instructions are in the release
+notes; startup and receiver checks run during the build. Verify the downloads with
 `shasum -a 256 -c SHA256SUMS` on macOS or `sha256sum -c SHA256SUMS` on Linux.
 Only the `.bin` is sent to the printer. Follow the
 [TFTP instructions](mfc-j5730dw-investigation.md#tftp-update-procedure-on-macos),

@@ -564,11 +564,13 @@ The current cleaning candidate has not yet been installed successfully.
    options off
    rexmt 2
    timeout 10
-   put BUILD_DIRECTORY/experimental-firmware.bin ADMIN_PASSWORD
+   put FIRMWARE_FILE ADMIN_PASSWORD
    quit
    ```
 
-   `BUILD_DIRECTORY` is the checked calibration build directory. The remote
+   `FIRMWARE_FILE` is the local file to send: the downloaded
+   `MFC-J5730DW_ZA2509120535_ink-control.bin`, or
+   `BUILD_DIRECTORY/experimental-firmware.bin` from a checked local build. The remote
    filename is the printer's current administrator password, not a firmware
    filename. The tested password/path had no whitespace or quoting characters;
    this example does not establish parsing for arbitrary passwords or paths.

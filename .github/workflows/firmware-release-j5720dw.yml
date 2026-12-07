@@ -103,13 +103,16 @@ jobs:
           RELEASE_TAG: mfc-j5720dw-r-${{ github.run_id }}-${{ github.run_attempt }}
         run: |
           sha256sum --check --strict SHA256SUMS
+          FIRMWARE_FILE=$(jq -er '.output_file' manifest.json)
+          PUBLIC_ASSETS=$(printf '%s\n' "$FIRMWARE_FILE" manifest.json LICENSE SHA256SUMS | LC_ALL=C sort)
           gh release create "$RELEASE_TAG" \
             --target "$SOURCE_COMMIT" --draft --prerelease --latest=false \
             --title "MFC-J5720DW R Ink Control ($RELEASE_TAG)" \
             --notes-file RELEASE.md \
-            firmware.bin manifest.json emulation-verification.json \
-            BUILD.json RELEASE.md LICENSE SHA256SUMS
+            "$FIRMWARE_FILE" manifest.json LICENSE SHA256SUMS
+          test "$(gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name' | LC_ALL=C sort)" = "$PUBLIC_ASSETS"
           gh release download "$RELEASE_TAG" --dir verified
+          test "$(ls -A1 verified | LC_ALL=C sort)" = "$PUBLIC_ASSETS"
           cmp SHA256SUMS verified/SHA256SUMS
           (cd verified && sha256sum --check --strict SHA256SUMS)
           gh release edit "$RELEASE_TAG" --draft=false --prerelease --latest=false

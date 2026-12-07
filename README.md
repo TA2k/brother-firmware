@@ -39,18 +39,21 @@ is not affiliated with or supported by Brother.
 
 Open [Releases](https://github.com/TA2k/brother-firmware/releases) and select the
 package whose title names your model and source revision. Download all uploaded
-firmware files from that release together, read its `RELEASE.md`, and verify `SHA256SUMS` before
+firmware files from that release together, read the release notes, and verify `SHA256SUMS` before
 using the model-specific update procedure:
 
-- **MFC-J5720DW R:** seven uploaded files, including `firmware.bin` and `manifest.json`.
+- **MFC-J5720DW R:** `MFC-J5720DW_R2401191337-F58C_ink-control.bin`.
   The installed version must match the manifest's `required_installed_firmware`.
+  The filename identifies the original source firmware, not that installed-version guard.
   Use the matching source checkout's `tools/transfer_firmware.py RELEASE_DIRECTORY`
   with the directory containing these downloads.
   Follow [Review and upload explicitly](#4-review-and-upload-explicitly).
-- **MFC-J5730DW ZA:** eight uploaded files, including `experimental-firmware.bin` and
-  `manifest.json`. Follow the [TFTP instructions](docs/mfc-j5730dw-investigation.md#tftp-update-procedure-on-macos)
+- **MFC-J5730DW ZA:** `MFC-J5730DW_ZA2509120535_ink-control.bin`.
+  Follow the [TFTP instructions](docs/mfc-j5730dw-investigation.md#tftp-update-procedure-on-macos)
   and [manual power-cycle procedure](docs/mfc-j5730dw-investigation.md#manual-power-cycle-after-updating).
 
+Each release also includes `manifest.json`, `LICENSE` and `SHA256SUMS`.
+Verification runs during the build; report files are not release downloads.
 GitHub also lists automatic source-code archives. They are not firmware files
 and are not included in `SHA256SUMS`.
 
@@ -59,7 +62,7 @@ MFC-J5720DW R firmware** or **Build and release MFC-J5730DW ZA firmware**, then
 choose **Run workflow** on `master`. The R workflow asks for the printer's exact
 installed version; its default is `R2401191337:F58C`. Each workflow downloads its
 pinned original, builds and checks the patch, and publishes an experimental
-pre-release with checksums and reports. See the [release guide](docs/firmware-releases.md).
+pre-release with the named firmware and upload metadata. See the [release guide](docs/firmware-releases.md).
 For your own copy, fork the repository and enable Actions in the fork first.
 
 ## Before building

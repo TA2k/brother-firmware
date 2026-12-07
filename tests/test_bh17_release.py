@@ -71,17 +71,21 @@ class ReleaseTests(unittest.TestCase):
         info = self.prepare()
         self.assertEqual(info['spec'], '0103')
         self.assertEqual({p.name for p in self.output.iterdir()}, {
-            'experimental-firmware.bin', 'manifest.json', 'startup.json', 'update.json',
-            'BUILD.json', 'RELEASE.md', 'LICENSE', 'SHA256SUMS'})
+            'MFC-J5730DW_ZA2509120535_ink-control.bin', 'manifest.json',
+            'RELEASE.md', 'LICENSE', 'SHA256SUMS'})
         listed = set()
         for line in (self.output / 'SHA256SUMS').read_text().splitlines():
             expected, name = line.split('  ')
             self.assertEqual(hashlib.sha256((self.output / name).read_bytes()).hexdigest(), expected)
             listed.add(name)
-        self.assertEqual(listed, {p.name for p in self.output.iterdir()} - {'SHA256SUMS'})
-        self.assertEqual((self.output / 'experimental-firmware.bin').read_bytes(), self.candidate)
+        self.assertEqual(listed, {release.FIRMWARE_NAME, 'manifest.json', 'LICENSE'})
+        self.assertEqual((self.output / release.FIRMWARE_NAME).read_bytes(), self.candidate)
+        manifest = json.loads((self.output / 'manifest.json').read_text())
+        self.assertEqual(manifest['candidate_filename'], release.FIRMWARE_NAME)
+        self.assertEqual(manifest['release_build'], info)
+        self.assertEqual(json.loads((self.build / 'manifest.json').read_text()), self.manifest)
         self.assertIn('manual power cycle', (self.output / 'RELEASE.md').read_text())
-        self.assertIn('offline validation only', (self.output / 'BUILD.json').read_text())
+        self.assertIn('offline validation only', manifest['release_build']['hardware_validation'])
 
     def test_failed_or_stale_reports_refuse_output(self):
         for name in ('startup.json', 'update.json'):

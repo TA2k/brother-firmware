@@ -66,13 +66,20 @@ class FirmwareReleaseTests(unittest.TestCase):
 
     def test_complete_assets_preserve_uploader_guard_and_checksums(self):
         self.prepare()
-        self.assertEqual({p.name for p in self.output.iterdir()}, set(release.ASSETS))
+        self.assertEqual({p.name for p in self.output.iterdir()},
+                         set(release.ASSETS) | {'RELEASE.md'})
+        listed = set()
         for line in (self.output / 'SHA256SUMS').read_text().splitlines():
             checksum, name = line.split('  ')
             self.assertEqual(release.digest((self.output / name).read_bytes()), checksum)
+            listed.add(name)
+        self.assertEqual(listed, {release.FIRMWARE_NAME, 'manifest.json', 'LICENSE'})
         binary, manifest = release.load_candidate(self.output)
         self.assertEqual(binary, self.candidate)
+        self.assertEqual(manifest['output_file'], 'MFC-J5720DW_R2401191337-F58C_ink-control.bin')
         self.assertEqual(manifest['required_installed_firmware'], 'R2401191337:F58C')
+        self.assertEqual(manifest['release_build']['commit'], '1' * 40)
+        self.assertEqual(json.loads((self.build / 'manifest.json').read_text()), self.manifest)
         self.assertIn('not been tested on hardware', (self.output / 'RELEASE.md').read_text())
 
     def test_failed_or_stale_emulation_refuses_output(self):

@@ -10,8 +10,8 @@ from extract_bh17 import SOURCE_SHA256
 from repack_bh17 import verify_candidate
 
 ROOT = Path(__file__).resolve().parents[1]
-ASSETS = ('experimental-firmware.bin', 'manifest.json', 'startup.json', 'update.json',
-          'BUILD.json', 'RELEASE.md', 'LICENSE', 'SHA256SUMS')
+FIRMWARE_NAME = 'MFC-J5730DW_ZA2509120535_ink-control.bin'
+ASSETS = (FIRMWARE_NAME, 'manifest.json', 'LICENSE', 'SHA256SUMS')
 
 
 def digest(data):
@@ -28,11 +28,11 @@ def prepare(source, directory, output, *, repository, commit, run_id):
     candidate = (directory / 'experimental-firmware.bin').read_bytes()
     application = (directory / 'patched-ZlibRo.bin').read_bytes()
     verified = verify_candidate(source.read_bytes(), candidate, application)
-    data = {name: (directory / name).read_bytes()
+    reports = {name: (directory / name).read_bytes()
             for name in ('manifest.json', 'startup.json', 'update.json')}
-    manifest = json.loads(data['manifest.json'])
-    startup = json.loads(data['startup.json'])
-    update = json.loads(data['update.json'])
+    manifest = json.loads(reports['manifest.json'])
+    startup = json.loads(reports['startup.json'])
+    update = json.loads(reports['update.json'])
     expected = {
         'profile_id': 'mfc-j5730dw-za-research', 'source_sha256': SOURCE_SHA256,
         'source_firmware': 'ZA2509120535', 'candidate_filename': 'experimental-firmware.bin',
@@ -66,10 +66,13 @@ def prepare(source, directory, output, *, repository, commit, run_id):
         'workflow_run': f'{url}/actions/runs/{run_id}',
         'hardware_validation': 'This workflow performs offline validation only',
     }
-    data['experimental-firmware.bin'] = candidate
-    data['LICENSE'] = (ROOT / 'LICENSE').read_bytes()
-    data['BUILD.json'] = (json.dumps(provenance, indent=2) + '\n').encode()
-    data['RELEASE.md'] = f'''# Experimental MFC-J5730DW ZA firmware
+    release_manifest = dict(manifest, candidate_filename=FIRMWARE_NAME, release_build=provenance)
+    data = {
+        FIRMWARE_NAME: candidate,
+        'manifest.json': (json.dumps(release_manifest, indent=2) + '\n').encode(),
+        'LICENSE': (ROOT / 'LICENSE').read_bytes(),
+    }
+    notes = f'''# Experimental MFC-J5730DW ZA firmware
 
 Target: **MFC-J5730DW, SPEC 0103**, source firmware **ZA2509120535**.
 Do not use this package on another model or SPEC.
@@ -95,9 +98,10 @@ completion, a frozen/black display and elapsed time alone do not prove flashing
 has ended. Keep power connected if completion is uncertain or update progress
 is displayed. See the linked procedure before using the package.
 
-Verify every asset with `sha256sum -c SHA256SUMS` on Linux or
-`shasum -a 256 -c SHA256SUMS` on macOS. Only `experimental-firmware.bin` is the
-printer update; the other files are reports, instructions and licensing notices.
+Download `{FIRMWARE_NAME}`, `manifest.json`, `LICENSE` and `SHA256SUMS`.
+Verify the files with `sha256sum -c SHA256SUMS` on Linux or
+`shasum -a 256 -c SHA256SUMS` on macOS. Only the `.bin` is sent to the printer;
+use its full filename as the local file in the linked TFTP procedure.
 
 This package incorporates Brother firmware. The project's MIT license covers
 its original patch code, not manufacturer content, and does not grant rights
@@ -111,6 +115,7 @@ to redistribute that content. See [licensing scope]({url}/blob/{commit}/docs/lic
     for name, raw in data.items():
         with (output / name).open('xb') as stream:
             stream.write(raw)
+    (output / 'RELEASE.md').write_bytes(notes)
     return provenance
 
 

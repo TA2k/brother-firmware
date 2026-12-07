@@ -13,8 +13,8 @@ from make_counter_candidate import SOURCE_SHA256
 from transfer_firmware import load_candidate
 
 ROOT = Path(__file__).resolve().parents[1]
-ASSETS = ('firmware.bin', 'manifest.json', 'emulation-verification.json',
-          'BUILD.json', 'RELEASE.md', 'LICENSE', 'SHA256SUMS')
+FIRMWARE_NAME = 'MFC-J5720DW_R2401191337-F58C_ink-control.bin'
+ASSETS = (FIRMWARE_NAME, 'manifest.json', 'LICENSE', 'SHA256SUMS')
 
 
 def digest(data):
@@ -71,18 +71,19 @@ def prepare(source, directory, output, *, repository, commit, run_id):
         'workflow_run': f'{url}/actions/runs/{run_id}',
         'hardware_validation': 'This workflow performs offline validation only',
     }
+    release_manifest = dict(manifest, output_file=FIRMWARE_NAME, release_build=provenance)
     data = {
-        'firmware.bin': candidate,
-        'manifest.json': (directory / 'manifest.json').read_bytes(),
-        'emulation-verification.json': report_bytes,
-        'BUILD.json': (json.dumps(provenance, indent=2) + '\n').encode(),
+        FIRMWARE_NAME: candidate,
+        'manifest.json': (json.dumps(release_manifest, indent=2) + '\n').encode(),
         'LICENSE': (ROOT / 'LICENSE').read_bytes(),
     }
-    data['RELEASE.md'] = f'''# Experimental MFC-J5720DW R firmware
+    notes = f'''# Experimental MFC-J5720DW R firmware
 
 Target: **MFC-J5720DW, SPEC 0003**, original source **R2401191337:F58C**.
 Required currently installed version: **{manifest['required_installed_firmware']}**.
 Candidate version: **{manifest['candidate_firmware']}**.
+The filename identifies the original source firmware; the installed-version
+requirement is recorded separately in the manifest.
 Do not use this package on another model, SPEC or installed firmware version.
 
 Built from [{commit}]({url}/commit/{commit}).
@@ -100,7 +101,8 @@ This English build has not been tested on hardware. Emulation does not establish
 physical storage persistence, update acceptance, flash completion or boot.
 The manifest's validation limits are retained. This is not a manufacturer-signed update.
 
-Download all seven assets into one directory. Verify them with
+Download `{FIRMWARE_NAME}`, `manifest.json`, `LICENSE` and `SHA256SUMS`
+into one directory. Only the `.bin` is sent to the printer. Verify the files with
 `sha256sum -c SHA256SUMS` on Linux or `shasum -a 256 -c SHA256SUMS` on macOS.
 Use the matching repository checkout's `tools/transfer_firmware.py DIRECTORY`
 to inspect the package offline. Follow the [upload instructions]({url}/blob/{commit}/README.md#4-review-and-upload-explicitly)
@@ -122,6 +124,7 @@ to redistribute that content. See [licensing scope]({url}/blob/{commit}/docs/lic
     for name, raw in data.items():
         with (output / name).open('xb') as stream:
             stream.write(raw)
+    (output / 'RELEASE.md').write_bytes(notes)
     return provenance
 
 
