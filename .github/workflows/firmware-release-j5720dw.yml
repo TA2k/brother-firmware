@@ -112,7 +112,7 @@ jobs:
             "$FIRMWARE_FILE" manifest.json LICENSE SHA256SUMS
           test "$(gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name' | LC_ALL=C sort)" = "$PUBLIC_ASSETS"
           gh release download "$RELEASE_TAG" --dir verified
-          test "$(ls -A1 verified | LC_ALL=C sort)" = "$PUBLIC_ASSETS"
+          test "$(python3 -c 'import os; print("\n".join(sorted(os.listdir("verified"))))')" = "$PUBLIC_ASSETS"
           cmp SHA256SUMS verified/SHA256SUMS
           (cd verified && sha256sum --check --strict SHA256SUMS)
           gh release edit "$RELEASE_TAG" --draft=false --prerelease --latest=false
