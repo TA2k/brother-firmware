@@ -119,12 +119,18 @@ is not a replacement for their build directory.
 
 ## Validation and licensing limits
 
-These are offline-validated experimental packages, not manufacturer-signed or
-manufacturer-supported releases. The current web cleaning adapter still needs
-its own hardware test. General service codes remain a catalogue without remote
-start bindings. The workflow does not establish physical flash completion,
-boot, cartridge compatibility or recovery for the released image. The build
-manifest's conservative validation flags are retained.
+These are experimental packages, not manufacturer-signed or manufacturer-supported
+releases. The [recorded ZA release passed hardware tests](mfc-j5730dw-investigation.md#hardware-validation-on-2026-12-07)
+of installation, power-cycle boot, retained counters/rules and Normal / Black web
+cleaning with replay rejection. The other eight cleaning choices have offline
+validation only. General service codes remain a catalogue without remote start
+bindings. The English R rebuild has no hardware validation.
+
+CI performs offline checks; it does not establish hardware validation of future
+builds. Build manifests retain their build-time validation flags and observations.
+Later device results are recorded separately by candidate hash in the target
+profile, investigation and release notes. Cartridge compatibility and recovery
+remain outside the completed ZA device tests.
 
 Patched binaries contain manufacturer content. The project's MIT license covers
 its own source, not Brother's firmware, and does not grant redistribution rights

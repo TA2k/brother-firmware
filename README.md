@@ -20,9 +20,9 @@ or source revisions need their own reverse engineering and validation.
 | SPEC | `0003` | `0103` |
 | Per-color calibration | 1% to 100%, real consumption/sensor counters | 1% to 100%, real consumption/sensor counters |
 | Low/empty behavior | Consumption-based low detection and counter-based EMPTY suppression | Persistent low/empty rules, selectable per color |
-| Cleaning controls | Not included | Normal, Strong and Strongest for Black, Colors or All; web adapter awaits hardware testing |
+| Cleaning controls | Not included | Normal, Strong and Strongest for Black, Colors or All; Normal / Black web cleaning hardware-tested |
 | Update procedure | Guarded TCP 9100 uploader | Tested IPv4 TFTP path, followed by manual power cycle after flashing |
-| Validation | Host C tests, container checks and ARM emulation; current English build not hardware-tested | Offline checks plus hardware tests of earlier calibration/rule builds; current cleaning adapter not hardware-tested |
+| Validation | Host C tests, container checks and ARM emulation; current English build not hardware-tested | Hardware-tested release: TFTP installation, power-cycle boot, retained counters/rules, Normal / Black web cleaning and replay rejection; earlier calibration/printing tests |
 
 Both interfaces use the authenticated native status page at
 `http://PRINTER_ADDRESS/general/status.html`, with one color per calibration save.
@@ -283,18 +283,19 @@ It reuses the request parser and counter mathematics, adds per-color calibration
 and persistent low/empty rules to the authenticated status page, and preserves
 the original compressed-stream positions and second program.
 
-Earlier calibration/rule builds booted after [IPv4 TFTP](docs/mfc-j5730dw-investigation.md#tftp-update-procedure-on-macos)
-and a physical restart.
-Selected-color calibration, normal-restart retention of calibration and saved
-rule revision, and continued consumption after printing were checked on hardware.
+The [published ZA build passed hardware tests on 2026-12-07](docs/mfc-j5730dw-investigation.md#hardware-validation-on-2026-12-07):
+[IPv4 TFTP installation](docs/mfc-j5730dw-investigation.md#tftp-update-procedure-on-macos),
+power-cycle boot, retained counters and saved rule revision, and authenticated
+Normal / Black web cleaning with replay rejection. Earlier builds also verified
+selected-color calibration, normal-restart retention and consumption after printing.
 This tested TFTP path requires a [manual power cycle after flashing](docs/mfc-j5730dw-investigation.md#manual-power-cycle-after-updating)
 as its normal final step; the printer does not restart automatically, and
 transfer completion alone does not prove flashing is finished.
 
 The current source also adds nine cleaning choices: Normal, Strong and Strongest
-for Black, Colors or All. The web adapter has compiled/native queue tests but
-has not yet been installed and tested on the printer. Only the existing native
-Normal/Black network command has a completed hardware cleaning test. The
+for Black, Colors or All. All nine choices have compiled/native queue tests;
+Normal / Black has completed a hardware cleaning cycle through the web form.
+The other eight choices have offline validation only. The
 [service-code catalogue](docs/mfc-j5730dw-service-codes.md) lists 68 standard and
 36 special entries; general service codes have no remote start binding.
 

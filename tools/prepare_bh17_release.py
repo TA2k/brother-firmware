@@ -74,7 +74,7 @@ def prepare(source, directory, output, *, repository, commit, run_id):
     }
     notes = f'''**MFC-J5730DW only, SPEC 0103** | Base: `ZA2509120535`
 
-Ink calibration, per-color low/empty rules and nine cleaning choices. Experimental; CI checks are offline. Web cleaning controls are not yet hardware-tested.
+Ink calibration, per-color low/empty rules and nine cleaning choices. A [reference build passed hardware tests]({url}/blob/{commit}/docs/mfc-j5730dw-investigation.md#hardware-validation-on-2026-12-07) of installation, retained settings and Normal / Black web cleaning. Hardware results apply only to that candidate hash. Experimental; CI checks are offline.
 
 Download the `.bin`, `manifest.json`, `LICENSE` and `SHA256SUMS`; verify the checksums. [Install via IPv4 TFTP]({url}/blob/{commit}/docs/mfc-j5730dw-investigation.md#tftp-update-procedure-on-macos); only the `.bin` is sent.
 

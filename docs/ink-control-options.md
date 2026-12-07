@@ -41,7 +41,9 @@ lock result blocks further custom storage operations until restart.
 Earlier builds demonstrated Cyan calibration, unchanged other colors, continued
 consumption after printing, and calibration retention after a confirmed restart.
 Rule values and their saved revision also survived a confirmed normal restart
-after the missing native commit was fixed. Active settings, readback and durable
+after the missing native commit was fixed. The released ZA build also retained
+all four counters, calibration values, rules and their revision across its
+installation and power-cycle boot on 2026-12-07. Active settings, readback and durable
 storage are different observations. These tests do not establish arbitrary
 power-loss atomicity or exclusion of every concurrent native task.
 
@@ -52,11 +54,14 @@ or All. Colors means Cyan, Magenta and Yellow together. **Start cleaning** submi
 one confirmed request to the native scheduler. Refreshing cannot start a job,
 and a per-boot token prevents replay of the same submitted form.
 
-The web adapter has compiled/native queue tests but is not yet installed or
-tested on hardware. A separate native Normal/Black network command completed
-one observed cleaning cycle and advanced consumption. That test does not validate
-the web form or other strengths. Cleaning does not directly recalibrate counters
-or save rules; the native operation consumes ink.
+The web form passed a **Normal / Black** hardware test on 2026-12-07: the printer
+reported Cleaning, returned to Ready and advanced its consumption counters.
+Replaying the same form was rejected, and saved rules and their revision stayed
+unchanged. The operator also confirmed cleaning worked. All nine choices have
+compiled/native queue tests; the other eight choices have offline validation only.
+See the [exact tested build](mfc-j5730dw-investigation.md#hardware-validation-on-2026-12-07).
+Cleaning does not directly recalibrate counters or save rules; the native
+operation consumes ink.
 
 The [service catalogue](mfc-j5730dw-service-codes.md) lists 68 standard and
 36 special entries with documented restrictions and unknown meanings. Those

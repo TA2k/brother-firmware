@@ -46,18 +46,27 @@
   },
   "policy_configuration": "per-color native web forms with dual flash-file records and explicit commit; saved revision and values retained after a confirmed normal hardware restart",
   "hardware_validation": {
-    "scope": "Earlier diagnostic and calibration/rule candidates on SPEC 0103; not blanket validation of current source",
+    "scope": "Recorded ZA release on SPEC 0103; earlier-build results listed separately; other candidate hashes need their own hardware checks",
+    "tested_release": "mfc-j5730dw-za-47841385660-1",
+    "tested_candidate_sha256": "63ed848dbe4fdee17d98866be3b2a99fc65213685a51e98b9284d9735f1e8faf",
+    "tested_on": "2026-12-07",
     "transport": "IPv4 TFTP followed by physical restart",
-    "verified": [
+    "earlier_build_verified": [
       "diagnostic-page-and-counter-readback",
       "selected-color-calibration",
       "saved-rule-revision-and-values-after-normal-restart",
       "continued-consumption-after-printing",
       "native-PJL-normal-black-cleaning"
     ],
+    "verified": [
+      "released-cleaning-build-installation-and-power-cycle-boot",
+      "counters-calibration-and-rule-revision-retained-after-update",
+      "authenticated-web-normal-black-cleaning-to-ready",
+      "web-cleaning-replay-rejection",
+      "saved-rules-unchanged-after-web-cleaning"
+    ],
     "pending": [
-      "current-web-cleaning-adapter",
-      "other-cleaning-strengths",
+      "other-eight-web-cleaning-choices",
       "full-concurrent-task-behavior",
       "recovery-from-a-broken-custom-image"
     ],

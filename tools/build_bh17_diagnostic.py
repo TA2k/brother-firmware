@@ -190,7 +190,7 @@ SECTIONS {{
             'Complete legacy container; acceptance by installed Y or a recovery loader is unverified',
             'Layout bounds do not establish boot-loader capacity or usable RAM allocation',
             'Counter samples outside a save are not an atomic snapshot',
-            'Not tested on hardware or installed Y; recovery remains unverified',
+            'This builder performs offline checks; exact hardware-tested candidates are recorded in the target profile; installed Y and recovery remain unverified',
         ],
     }
     if counter_empty and not calibration:
@@ -221,9 +221,9 @@ SECTIONS {{
             } for i, color in enumerate(COLORS)},
         }
         manifest['limitations'] += [
-            'Normal/Black native PJL cleaning has hardware evidence; other cleaning choices have only offline validation',
-            'The generated web maintenance adapter requires a separate hardware test after installation',
-            'Live policies use native flash files; physical persistence requires hardware validation',
+            'Normal/Black native PJL and web cleaning have hardware evidence for recorded builds; other cleaning choices have only offline validation',
+            'A new candidate does not inherit hardware validation from a different candidate hash',
+            'Live policies use native flash files; retention was tested on recorded builds, not automatically on each new build',
             'Native printer operation reservation covers examined clients; autonomous maintenance and interrupt paths are not proven excluded',
             'EEPROM writes are not power-loss atomic; real persistence and recovery require hardware validation',
             'Compiled backend tests do not establish full concurrent task behavior or real-time sensor performance',

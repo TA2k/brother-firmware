@@ -17,10 +17,38 @@ guarded USB and TCP tools support experimental transfers; USB did not establish
 installation and TCP has not been used for an update. The existing J5720DW builder
 and uploader retain their exact model, source and version guards.
 
-The current cleaning/catalogue candidate has passed offline checks but is not
-installed. Two later TFTP attempts timed out without a completed transfer; a
-fresh authenticated read still showed the previous page and unchanged counters
-and rule revision. Web cleaning remains a separate pending hardware test.
+The published cleaning/catalogue build was installed and hardware-tested on
+2026-12-07. Two earlier TFTP attempts had timed out without a completed
+transfer or installation; the subsequent direct home-LAN transfer succeeded.
+
+## Hardware validation on 2026-12-07
+
+Tested release: [`mfc-j5730dw-za-47841385660-1`](https://github.com/TA2k/brother-firmware/releases/tag/mfc-j5730dw-za-47841385660-1),
+`MFC-J5730DW_ZA2509120535_ink-control.bin`, 27,897,159 bytes, SHA-256:
+
+```text
+63ed848dbe4fdee17d98866be3b2a99fc65213685a51e98b9284d9735f1e8faf
+```
+
+- Exact model MFC-J5730DW, SPEC `0103`, installed ZA and Ready/Online checked
+  before one complete IPv4 TFTP transfer on the local network.
+- The operator reported a frozen/black display without update progress and
+  explicitly requested a restart. A 30-second power cycle restored the printer.
+  A reset SNMP uptime independently confirmed boot; authenticated HTTP and
+  PJL Ready/Online returned.
+- All four calibration values and raw counters, saved rules and their revision
+  matched the pre-update readings. The new page contained all nine cleaning
+  choices and the 68 standard / 36 special service-code catalogue.
+- One **Normal / Black** request through the authenticated web form was accepted.
+  Replaying the same form was explicitly rejected. The printer reported
+  **Reinigen** (Cleaning), then **Bereit** (Ready), with increased consumption
+  counters and unchanged saved rules/revision. The operator confirmed it worked.
+
+This is device evidence for the exact candidate above. The other eight cleaning
+choices have offline validation only. No interrupted-flash recovery, general
+service-code execution or complete concurrent-operation coverage was tested.
+The successful boot does not provide an external flash-completion signal for
+future updates. Private addresses, credentials and raw device logs are not published.
 
 ## Target and original firmware
 
@@ -492,8 +520,8 @@ remain unimplemented.
 
 ### Head cleaning and service operations
 
-The current source adds one compact cleaning form with nine choices to the
-authenticated status page; this adapter is not yet installed on the test device:
+The installed and tested build adds one compact cleaning form with nine choices to the
+authenticated status page:
 Normal, Strong or Strongest, each for Black, Colors or All. Colors means Cyan,
 Magenta and Yellow together. Black cleaning can consume some color ink as well.
 Selections and the confirmation checkbox do nothing until **Start cleaning**.
@@ -513,8 +541,9 @@ The original firmware handlers were emulated for all nine mappings and invalid
 color arguments. One hardware test of the existing network command
 `NORMALPURGE=BLACK` showed the native **Reinigen** status, returned to **Bereit**,
 and advanced the consumption counters. It did not change the saved rules or their
-revision. This test validates the existing network path; the new web form still
-needs its own hardware test. Strong and Strongest have not been run on hardware.
+revision. The separate [web-form hardware test](#hardware-validation-on-2026-12-07)
+also completed Normal / Black cleaning and rejected a replay. The other eight
+web choices, including Strong and Strongest, have offline validation only.
 
 The expandable **ZA service codes (68 standard, 36 special)** section lists every non-empty
 entry in the exact ZA standard dispatch table at `0x4102f7e0`. The
@@ -536,11 +565,10 @@ remain outside those emulation tests.
 
 ### TFTP update procedure on macOS
 
-IPv4 TFTP is the alternative transport with verified installation of earlier
-custom diagnostic/calibration builds on this SPEC `0103` device. It is separate
+IPv4 TFTP has installed both earlier diagnostic/calibration builds and the
+[published cleaning build](#hardware-validation-on-2026-12-07) on this SPEC `0103` device. It is separate
 from the experimental USB and TCP 9100 senders. The commands below describe the
 system `/usr/bin/tftp` client tested on macOS, not a portable Linux client syntax.
-The current cleaning candidate has not yet been installed successfully.
 
 1. Build from the exact ZA original, run the compiled tests and startup/receiver
    checks above, and match their source, application and candidate hashes to
