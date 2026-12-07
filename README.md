@@ -1,30 +1,32 @@
 # Brother Ink Control
 
-Experimental firmware customization for the **Brother MFC-J5720DW with LC223
-cartridges**, adding an English web interface for calibrating actual ink
-consumption counters.
+Experimental firmware customization for the **Brother MFC-J5720DW** and
+**MFC-J5730DW**, adding English ink controls to the printer's existing web interface.
 
 A visibly full cartridge can still enter the printer's low-ink state. This
-project adds per-color calibration from **1% to 100%**, updates the native
-consumption/sensor counters, and derives low-ink detection from consumption.
-The raw optical sensor sample remains available for diagnostics.
+project adds per-color calibration from **1% to 100%** and updates the native
+consumption/sensor counters. Both builds support consumption-based low-ink
+detection. The J5730DW also has persistent low/empty rules for each color.
 
-**This is a model- and firmware-specific research implementation.** The current
-bindings target the original `R2401191337:F58C` image and `SPEC=0003`. Each other
-model or firmware revision needs its own reverse engineering and validation.
+**Use only the package for your exact model and SPEC.** The two models use
+different firmware formats, native bindings and update procedures. Other models
+or source revisions need their own reverse engineering and validation.
 
 ## Status and scope
 
-| Item | Status |
-| --- | --- |
-| Model / cartridge | MFC-J5720DW / LC223 |
-| Original image | `LZ5014_R.djf`, exact hash below |
-| CPU / ABI | ARMv5TE, Thumb-1, big-endian BE32 |
-| Web interface | Native status page, authenticated POST, one color per save ![Webinterface Screenshot](/docs/screenshot-webinterface.png) |
-| Storage | Real total and sensor counters; selected native state mirrors |
-| Low-ink policy | Consumption-based instead of optical-near based |
-| Validation | Host C tests, offline package checks, compiled ARM emulation |
+| Item | MFC-J5720DW | MFC-J5730DW |
+| --- | --- | --- |
+| Exact original source | `LZ5014_R.djf`, `R2401191337:F58C` | `D0061H_ZA.djf`, `ZA2509120535` |
+| SPEC | `0003` | `0103` |
+| Per-color calibration | 1% to 100%, real consumption/sensor counters | 1% to 100%, real consumption/sensor counters |
+| Low/empty behavior | Consumption-based low detection and counter-based EMPTY suppression | Persistent low/empty rules, selectable per color |
+| Cleaning controls | Not included | Normal, Strong and Strongest for Black, Colors or All; web adapter awaits hardware testing |
+| Update procedure | Guarded TCP 9100 uploader | Tested IPv4 TFTP path, followed by manual power cycle after flashing |
+| Validation | Host C tests, container checks and ARM emulation; current English build not hardware-tested | Offline checks plus hardware tests of earlier calibration/rule builds; current cleaning adapter not hardware-tested |
 
+Both interfaces use the authenticated native status page at
+`http://PRINTER_ADDRESS/general/status.html`, with one color per calibration save.
+See [Ink Control options](docs/ink-control-options.md) for the J5730DW controls.
 
 The Git source tree contains no original Brother firmware, vendor updater,
 extracted image, generated firmware binary, personal printer data or credentials.
@@ -33,18 +35,48 @@ R source for the J5720DW or ZA source for the J5730DW, build and check the
 matching patch, and publish an experimental firmware pre-release. This project
 is not affiliated with or supported by Brother.
 
+## Download firmware or create a release
+
+Open [Releases](https://github.com/TA2k/brother-firmware/releases) and select the
+package whose title names your model and source revision. Download all uploaded
+firmware files from that release together, read its `RELEASE.md`, and verify `SHA256SUMS` before
+using the model-specific update procedure:
+
+- **MFC-J5720DW R:** seven uploaded files, including `firmware.bin` and `manifest.json`.
+  The installed version must match the manifest's `required_installed_firmware`.
+  Use the matching source checkout's `tools/transfer_firmware.py RELEASE_DIRECTORY`
+  with the directory containing these downloads.
+  Follow [Review and upload explicitly](#4-review-and-upload-explicitly).
+- **MFC-J5730DW ZA:** eight uploaded files, including `experimental-firmware.bin` and
+  `manifest.json`. Follow the [TFTP instructions](docs/mfc-j5730dw-investigation.md#tftp-update-procedure-on-macos)
+  and [manual power-cycle procedure](docs/mfc-j5730dw-investigation.md#manual-power-cycle-after-updating).
+
+GitHub also lists automatic source-code archives. They are not firmware files
+and are not included in `SHA256SUMS`.
+
+With repository write access, open **Actions**, select **Build and release
+MFC-J5720DW R firmware** or **Build and release MFC-J5730DW ZA firmware**, then
+choose **Run workflow** on `master`. The R workflow asks for the printer's exact
+installed version; its default is `R2401191337:F58C`. Each workflow downloads its
+pinned original, builds and checks the patch, and publishes an experimental
+pre-release with checksums and reports. See the [release guide](docs/firmware-releases.md).
+For your own copy, fork the repository and enable Actions in the fork first.
+
 ## Before building
 
-Firmware modifications can make the device unusable. The counter-based policy
-also changes how low ink is detected: the optical near signal no longer decides
-that state. Other cartridge/fault gates remain separate. Multi-field writes
+Firmware modifications can make the device unusable. The J5720DW build always
+uses consumption-based low-ink detection. On the J5730DW this applies to colors
+with that rule selected. For those colors, the optical near signal no longer
+decides the low-ink state.
+Other cartridge/fault gates remain separate. Multi-field writes
 are not power-loss atomic, and simulated read-back is not proof of physical
 EEPROM persistence. Use a device you own and have a recovery plan suitable for
 that exact hardware.
 
-The builder is offline. The uploader only transmits with an explicit `--send`,
-printer address, and report path. Neither a completed upload nor a passing
-emulation test proves a successful device update.
+Both builders are offline. The R uploader only transmits with an explicit
+`--send`, printer address and report path. The ZA update procedure is documented
+separately. Neither a completed upload nor a passing emulation test proves a
+successful device update.
 
 ## Requirements
 
@@ -63,7 +95,12 @@ The pinned tools are Zig **0.13.0** and Unicorn **2.1.2**. No package is install
 into the printer. `tools/build_firmware.py` finds Zig on PATH or in the
 installed `ziglang` package; `--zig /path/to/zig` overrides that selection.
 
-## 1. Identify the printer without updating it
+## MFC-J5720DW R: build and install
+
+These steps apply only to **MFC-J5720DW, SPEC 0003**, using the exact original R
+image. For the other model, use the [J5730DW ZA instructions](#mfc-j5730dw-za-build-and-install).
+
+### 1. Identify the printer without updating it
 
 ```sh
 python tools/firmware_download.py --printer PRINTER_ADDRESS --query-only
@@ -92,7 +129,7 @@ An embedded-key signature check establishes internal consistency. A separately
 trusted reference key is needed to establish manufacturer-key trust. The exact
 source-hash guard is an additional target restriction.
 
-## 2. Run tests
+### 2. Run tests
 
 These checks need no printer and no proprietary firmware input:
 
@@ -109,7 +146,7 @@ original P image. They are skipped on a clean clone without those private files.
 BROTHER_FIRMWARE_DIR=/path/to/private/firmware python -m unittest discover -s tests -v
 ```
 
-## 3. Build an English firmware package
+### 3. Build an English firmware package
 
 Use the **exact version currently reported by the printer** for the installed-
 version guard. This example assumes an unmodified supported R image:
@@ -138,7 +175,7 @@ RW and ROM1 remain unchanged. The modified package does not have a valid Brother
 RSA signature; this implementation uses the evaluated model's legacy update
 path. Availability of that path on another model is not assumed.
 
-## 4. Review and upload explicitly
+### 4. Review and upload explicitly
 
 Inspect a package without connecting to the printer:
 
@@ -160,7 +197,7 @@ Keep generated reports private: they can include your printer address.
 After the printer finishes updating and restarts, query its version again and
 compare it with `candidate_firmware` in the manifest.
 
-## 5. Calibrate one cartridge
+### 5. Calibrate one cartridge
 
 1. Open `http://PRINTER_ADDRESS/general/status.html` and sign in normally.
 2. Wait until the printer is idle and check the cartridge's actual ink level.
@@ -177,6 +214,54 @@ fault is rejected. Write failures trigger a verified restoration attempt.
 If restoration cannot be fully verified, stop making changes and preserve the
 current values/error for investigation. Some first-cartridge baseline
 transitions reject partial targets; 100% is the supported initial calibration.
+
+## MFC-J5730DW ZA: build and install
+
+These steps apply only to **MFC-J5730DW, SPEC 0103**. Obtain the exact original
+`D0061H_ZA.djf` with SHA-256:
+
+```text
+ae372126058fa9a51fb2fc132f408126bd811c8bf33ae1fa4788ad1f5c03e5ed
+```
+
+Before sending firmware, query the printer without updating it and confirm the
+model, SPEC and installed version:
+
+```sh
+python tools/firmware_download.py --printer PRINTER_ADDRESS --query-only
+```
+
+Record its Ready state, counters and saved-rule revision as described in the
+[TFTP preflight steps](docs/mfc-j5730dw-investigation.md#tftp-update-procedure-on-macos).
+
+With the development dependencies installed, build into a new directory:
+
+```sh
+python tools/build_bh17_diagnostic.py \
+  inputs/mfc-j5730dw/D0061H_ZA.djf build/j5730dw-za --calibration
+BROTHER_BH17_IMAGE=inputs/mfc-j5730dw/D0061H_ZA.djf \
+  BROTHER_BH17_CONTROL_DIR=build/j5730dw-za \
+  python -m unittest discover -s tests -v
+python tools/emulate_bh17_startup.py \
+  inputs/mfc-j5730dw/D0061H_ZA.djf build/j5730dw-za/patched-ZlibRo.bin \
+  --report build/j5730dw-za/startup.json
+python tools/emulate_bh17_update.py \
+  inputs/mfc-j5730dw/D0061H_ZA.djf build/j5730dw-za/experimental-firmware.bin \
+  build/j5730dw-za/patched-ZlibRo.bin --report build/j5730dw-za/update.json
+```
+
+The output includes `experimental-firmware.bin`, `manifest.json` and private
+inspection files. Use the [documented IPv4 TFTP procedure](docs/mfc-j5730dw-investigation.md#tftp-update-procedure-on-macos).
+This tested path needs a manual power cycle **after flashing has finished**.
+Transfer completion, a frozen/black display or elapsed time alone does not
+establish that it is safe to disconnect power; follow the linked procedure.
+
+After boot, sign in at `http://PRINTER_ADDRESS/general/status.html`. Calibration
+and rule changes have separate Save buttons for each color. Selecting options or
+confirmation boxes does not save; refreshing only reads. See
+[Ink Control options](docs/ink-control-options.md) for the controls and persistence
+checks, and the [investigation](docs/mfc-j5730dw-investigation.md) for hardware
+validation and remaining gaps.
 
 ## Repository layout
 
