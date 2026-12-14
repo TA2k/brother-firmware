@@ -13,7 +13,8 @@ and extracted files stay in ignored directories and are not committed.
 - Calibrate each color from **1% to 100%** using the printer's consumption counters.
 - Use consumption-based low-ink detection.
 - On the **J5730DW**, save per-color low/empty rules, bypass supported chip-counter
-  exhaustion checks, and start print-head cleaning from the web page.
+  exhaustion checks, force High quality for AirPrint and RAW/PJL jobs, and start print-head
+  cleaning from the web page.
 
 Calibration changes the printer's estimate; it does not measure actual ink or
 rewrite the cartridge chip. On J5730DW, the cartridge policy works independently
@@ -29,6 +30,7 @@ of calibration.
 | Low/empty rules | Fixed consumption-based behavior | Selectable and persistent per color |
 | Chip-counter policy | Not included | Continue rule |
 | Web cleaning | Not included | Normal, Strong, Strongest; Black, Colors, All |
+| Forced print quality | Not included | Use application setting / Force High for AirPrint/IPP and RAW/PJL |
 | Installation | Guarded TCP 9100 uploader | IPv4 TFTP, then manual power cycle |
 
 **Use the package for your exact model and SPEC.** Other models and source
@@ -72,6 +74,12 @@ On the J5730DW, **Save COLOR level** changes only that color's calibration;
 option does not save. **Refresh readings** only reads. On the J5720DW, use the
 selected row's **Save** button.
 
+On the J5730DW, **Save print quality** stores **Use application setting** or
+**Force High**. Force High also overrides an explicit Normal/Draft request from
+an AirPrint app such as Word on a Mac, or a RAW/PJL driver using a PJL language
+header. It does not change ink calibration or cartridge rules. Bare raw streams
+without that header and internal test pages are outside this option's scope.
+
 See [controls, counters and cleaning](docs/ink-control-options.md) for details.
 
 <a id="recover-a-j5730dw-showing-vertical-stripes"></a>
@@ -88,8 +96,10 @@ procedure and is not the recovery method for that screen.
 
 J5730DW hardware checks cover installation, restart, retained counters/rules,
 selected-color calibration, printing and Normal / Black web cleaning across the
-[recorded builds](docs/validation.md). The current portable build was checked for
-installation, restart and retention. The other eight cleaning choices have
+[recorded builds](docs/validation.md). The forced-quality build adds device checks
+for RAW/PJL override, off/on switching and saved-revision retention after restart.
+An actual Windows driver and the new printouts' visual quality remain untested.
+The other eight cleaning choices have
 offline validation only. Reinsertion, printing at displayed 0%, later depletion
 and long-term cartridge operation remain untested.
 

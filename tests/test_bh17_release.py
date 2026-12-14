@@ -88,7 +88,7 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(manifest['release_build'], info)
         self.assertEqual(json.loads((self.build / 'manifest.json').read_text()), self.manifest)
         self.assertIn('manual power cycle', (self.output / 'RELEASE.md').read_text())
-        self.assertIn('this candidate has offline validation only', (self.output / 'RELEASE.md').read_text())
+        self.assertIn('CI validation is offline', (self.output / 'RELEASE.md').read_text())
         self.assertIn('offline validation only', manifest['release_build']['hardware_validation'])
 
     def test_failed_or_stale_reports_refuse_output(self):

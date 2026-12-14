@@ -391,6 +391,84 @@ advanced the expected consumption counters. The original native page layout was
 checked at 1440 pixels. Concurrency, reinsertion and long-term transitions remain
 outside those observations; see [validation](validation.md).
 
+### Forced print quality
+
+The AirPrint header constructor at `0x408157b2` reads the requested quality from
+job byte `+0x3ad` and calls the native writer at `0x408155e6`. That writer emits
+`@PJL SET PRINTQUALITY=DRAFT` for 3, `HIGH` for 5 and `NORMAL` otherwise. The
+guarded replacement preserves these mappings in application mode and emits HIGH
+in forced mode, returning the original buffer writer's result. The same writer
+also serves the GCP and BOC header paths.
+
+For RAW/PJL, the current-quality setter callback at `0x4124b530` is wrapped while
+the original implementation at `0x4093f704` remains intact. The native quality
+parameter is `0x213e`: 0 is Normal, 1 is Draft and 2 is High. The wrapper preserves
+the input buffer and manufacturer defaults. Reserved
+values outside 0-2 retain native handling. The PJL `ENTER LANGUAGE` parameter
+callback slot at `0x412b79d8` additionally sets High through the original PJL SET
+dispatcher (`0x4076f920`, key `0x34c`, HP scope `0x714`) for recognized language
+results. It calls the original selector at `0x4076c06e` and preserves its result,
+including the unknown-language result 27. The root ENTER fallback is unchanged.
+This also handles a PJL language header without a quality field.
+Bare raw streams without that header and internal test pages are not claimed as
+covered. The override does not increase the resolution of driver-rasterized data.
+
+Quality records use `A:\\printq0.dat` and `A:\\printq1.dat` with their own magic,
+revision and CRC. They reuse the ink-rule storage transaction and native lock
+order, without changing the ink-rule record format. The 20-byte quality cache
+at `0x41c00db0` follows the cartridge observations and is included in the extended
+startup zero range. A storage uncertainty blocks access to both stores; the
+quality hook retains application behavior when storage is unavailable or blocked.
+
+Compiled tests exercise the installed entry veneer, original AirPrint header
+constructor, first-print loading, both modes, native sink errors, separate saves,
+interrupted writes, stale forms, authentication and reboot from durable records.
+Application mode is compared with the unmodified quality writer for all 256
+input bytes and all four document-language branches. RAW tests execute the
+original SET and DEFAULT command handlers selected through the native keyword
+dictionary and descriptor tables, including current/default separation. SET uses
+token 2 and handler `0x4076c25c`; DEFAULT uses token 1 and handler `0x4076c1c2`.
+The current byte is `0x42354c04`, while `0x42354dd0` is the default byte.
+
+#### Forced print quality device validation
+
+Final candidate SHA-256:
+`fab4a3023047a23c790bcd076497c65ffdfac8ae3f76a6c825026f2628c35dba`.
+
+The complete 27,897,159-byte package was installed through the existing TFTP
+workflow and followed by the authorized 180-second wait and 30-second power-off.
+Reset SNMP uptime confirmed boot. Existing ink rules and revision were preserved,
+and quality saves did not change calibration readings or ink rules.
+
+With Force High enabled, live RAW/PJL `SET PRINTQUALITY=NORMAL`, `DRAFT` and
+`HIGH`, each followed by `INQUIRE PRINTQUALITY`, all returned HIGH. With application
+mode selected, each returned its requested value. `DINQUIRE PRINTQUALITY` remained
+NORMAL. The option was left enabled at quality revision 5.
+
+After a further real power cycle, a RAW/URF job with a PJL language header and no
+quality field was the first HTTP/PJL job. Only SNMP was used to observe boot before
+submission. One page completed, the printer returned to Ready, and the saved mode
+and revision 5 were read back afterwards; ink rules remained at revision 4.
+That job took 44.54 seconds versus a 15.97-second Normal reference. Timing supports
+the expected change but does not establish the visual quality of the output.
+
+An earlier candidate completed a first AirPrint job explicitly requesting Normal
+after restart and retained its saved mode/revision. Its RAW mapping was then found
+incorrect by the live SET/INQUIRE test and corrected as documented above. The final
+RAW result is therefore based on device readback, not only the earlier emulation.
+
+PCLXL produced no page on this model. The family manual documents PCL6 emulation
+only for J5930DW despite this device's generic INFO CONFIG language list. The
+successful RAW print used the J5730DW's supported URF format. A real Windows
+Brother driver, USB RAW, A3, duplex and the visual quality of the new sheets remain
+unverified. No claim is made that forcing quality adds detail to driver-rasterized
+input or repairs a mechanical print defect.
+See [validation and cartridge limits](validation.md) for the remaining ink,
+cleaning and cartridge-lifecycle coverage.
+Format 0 exercises the AIRPRINT fallback branch in the emulator; this is not a
+claim about the negotiated image/urf format ID. Buffer I/O, unrelated header
+helpers and physical storage are modeled. Device validation is recorded separately.
+
 ### Head cleaning and service operations
 
 The web adapter submits jobs 1 through 9 to the original PJL maintenance ring queue at

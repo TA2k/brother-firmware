@@ -1,6 +1,7 @@
 #include "native_backend.h"
 #include "panel.h"
 #include "policies.h"
+#include "quality.h"
 #include "maintenance.h"
 #include "service_codes.h"
 #include "cartridge.h"
@@ -83,17 +84,21 @@ static int renderer(uint32_t context, uint32_t p2, uint32_t p3,
     };
     struct cfw_level_request desired;
     struct bh17_rule_request rule_request;
+    struct bh17_quality_request quality_request;
     struct bh17_maintenance_request maintenance_request;
     struct bh17_rules rules;
+    struct bh17_rules quality;
     struct cfw_native_level state[4];
     uint32_t levels[4], logged = 0;
     char method[16] = {0};
     unsigned i;
     int attempted = 0, method_ok, original;
     int rules_attempted = 0;
+    int quality_attempted = 0;
     int maintenance_attempted = 0;
     enum bh17_maintenance_result maintenance_result = BH17_MAINTENANCE_UNAVAILABLE;
     enum bh17_rules_result rule_result = BH17_RULES_INVALID;
+    enum bh17_rules_result quality_result = BH17_RULES_INVALID;
     enum cfw_request_result request_result = CFW_REQUEST_BODY;
     enum cfw_save_result saved = CFW_SAVE_INVALID;
     if (bh17_maintenance_blocked())
@@ -121,6 +126,11 @@ static int renderer(uint32_t context, uint32_t p2, uint32_t p3,
                 (const unsigned char *)(uintptr_t)http[20], declared, &rule_request)) {
                 rules_attempted = 1;
                 rule_result = bh17_rules_save(&rule_request);
+            } else if (bh17_parse_quality(method, logged, header(http, "Origin"),
+                header(http, "Host"), header(http, "Content-Type"),
+                (const unsigned char *)(uintptr_t)http[20], declared, &quality_request)) {
+                quality_attempted = 1;
+                quality_result = bh17_quality_save(&quality_request);
             } else if (bh17_parse_maintenance(method, logged, header(http, "Origin"),
                 header(http, "Host"), header(http, "Content-Type"),
                 (const unsigned char *)(uintptr_t)http[20], declared, &maintenance_request)) {
@@ -138,7 +148,10 @@ static int renderer(uint32_t context, uint32_t p2, uint32_t p3,
     if (rules_attempted && rule_result == BH17_RULES_UNCERTAIN)
         return emit(context, BH17_PANEL_START "Ink control</h2><p>Rule storage is uncertain. "
                     "Stop changing settings and check the printer.</p></section>");
-    if (logged == 1) rules = bh17_rules_get();
+    if (logged == 1) {
+        rules = bh17_rules_get();
+        quality = bh17_quality_get();
+    }
     if (bh17_rules_blocked())
         return emit(context, BH17_PANEL_START "Ink control</h2><p>Settings storage state is uncertain. "
                     "Stop changing settings and check the printer.</p></section>");
@@ -156,6 +169,19 @@ static int renderer(uint32_t context, uint32_t p2, uint32_t p3,
         };
         if (emit(context, "<p role=status><strong>") != 0 ||
             emit(context, maintenance_messages[maintenance_result]) != 0 ||
+            emit(context, "</strong></p>") != 0) return -1;
+    } else if (quality_attempted) {
+        static const char *const quality_messages[] = {
+            "Print quality saved and read back. Ink settings were not changed.",
+            "Print quality not saved. Printer is busy; refresh and try again.",
+            "Print quality not saved. Settings changed; refresh before saving.",
+            "Print quality not saved. Settings storage is unavailable.",
+            "Print quality not saved. Invalid setting.",
+            "Quality storage is uncertain. Check settings after restarting."
+        };
+        if (emit(context, "<p role=status><strong>") != 0 ||
+            emit(context, quality_messages[quality_result <= BH17_RULES_UNCERTAIN ?
+                 quality_result : BH17_RULES_UNCERTAIN]) != 0 ||
             emit(context, "</strong></p>") != 0) return -1;
     } else if (rules_attempted) {
         static const char *const rule_messages[] = {
@@ -180,6 +206,27 @@ static int renderer(uint32_t context, uint32_t p2, uint32_t p3,
     } else if (!method_ok || method[0] != 'G' || method[1] != 'E' || method[2] != 'T' || method[3] != 0) {
         if (emit(context, "<p>Request rejected. Nothing was saved.</p>") != 0) return -1;
     }
+    if (emit(context, "<h3>Forced print quality</h3>"
+             "<p>Force High overrides AirPrint/IPP and the quality of RAW jobs with a PJL header. "
+             "The print language must be supported by this model. "
+             "Bare raw streams and internal test pages are not covered. "
+             "The selection alone does not save. Save applies to new documents and reloads after restart.</p>"
+             "<form method=post action=\"/general/status.html\">"
+             "<input type=hidden name=cfw_action value=set_quality>"
+             "<input type=hidden name=cfw_quality_expect value=") != 0 ||
+        number(context, quality.packed) != 0 ||
+        emit(context, "><input type=hidden name=cfw_quality_revision value=") != 0 ||
+        number(context, quality.revision) != 0 ||
+        emit(context, "><label>Mode <select name=cfw_quality><option value=0") != 0 ||
+        emit(context, quality.packed == 0 ? " selected" : "") != 0 ||
+        emit(context, ">Use application setting<option value=1") != 0 ||
+        emit(context, quality.packed == 1 ? " selected" : "") != 0 ||
+        emit(context, ">Force High</select></label><button type=submit>Save print quality</button></form>"
+             "<p>Quality revision: ") != 0 || number(context, quality.revision) != 0 ||
+        emit(context, quality.revision ? ".</p>" : " (not yet saved).</p>") != 0) return -1;
+    if (bh17_quality_status() != BH17_RULES_OK && emit(context,
+        "<p>Quality storage is unavailable or damaged. The fallback selection is shown; "
+        "check the save result before relying on persistence.</p>") != 0) return -1;
     for (i = 0; i < 4; ++i) {
         if (!cfw_read_state(i, &state[i])) return emit(context, "<p>Cannot read counters. Reload this page.</p></section>");
         levels[i] = ((color_fn)(uintptr_t)0x40a66141)(colors[i]);

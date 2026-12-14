@@ -26,6 +26,7 @@ class ControlTests(unittest.TestCase):
         cls.addClassCleanup(cls.directory.cleanup)
         directory = Path(cls.directory.name)
         from bh17_patches import CARTRIDGE_PROFILE
+        from bh17_patches import QUALITY_STATE
         CARTRIDGE_PROFILE.write_header(directory / 'cartridge_target.h')
         linker = directory / 'control.ld'
         linker.write_text(f'''ENTRY(bh17_control_page)
@@ -39,7 +40,12 @@ ASSERT(SIZEOF(.data) == 0, "Writable state")
         backend = directory / 'backend.c'
         backend.write_text('''#include "native_backend.h"
 #include "policies.h"
+#include "quality.h"
 struct bh17_rules bh17_rules_get(void) { struct bh17_rules r = {255, 0}; return r; }
+struct bh17_rules bh17_quality_get(void) { struct bh17_rules r = {0, 0}; return r; }
+unsigned bh17_quality_status(void) { return ((unsigned (*)(void))(uintptr_t)0x10034001)(); }
+enum bh17_rules_result bh17_quality_save(const struct bh17_quality_request *r)
+{ return ((enum bh17_rules_result (*)(const struct bh17_quality_request *))(uintptr_t)0x10033001)(r); }
 unsigned bh17_rules_status(void) { return BH17_RULES_OK; }
 int bh17_rules_blocked(void) { return 0; }
 enum bh17_rules_result bh17_rules_save(const struct bh17_rule_request *r)
@@ -54,10 +60,12 @@ enum cfw_save_result cfw_save_level(const struct cfw_level_request *request)
                         '-mcpu=generic+v7a-neon-vfp2-vfp3-vfp4', '-mthumb', '-mfloat-abi=soft',
                         '-ffreestanding', '-fno-builtin', '-fno-stack-protector', '-Oz', '-g',
                         '-Wall', '-Wextra', '-Werror', '-nostdlib', '-Wl,-T,' + str(linker),
+                        f'-DBH17_QUALITY_STATE={QUALITY_STATE}u',
                         '-Wl,--entry=bh17_control_page', '-I', str(ROOT / 'patches/common'), '-I', str(ROOT / 'patches/mfc-j5730dw-za'),
                         '-I', str(directory), str(ROOT / 'patches/common/cartridge.c'),
                         str(ROOT / 'patches/common/web_request.c'), str(ROOT / 'patches/mfc-j5730dw-za/control.c'),
                         str(ROOT / 'patches/mfc-j5730dw-za/policy_request.c'),
+                        str(ROOT / 'patches/mfc-j5730dw-za/quality.c'),
                         str(ROOT / 'patches/mfc-j5730dw-za/maintenance.c'),
                         str(ROOT / 'patches/mfc-j5730dw-za/chip.c'),
                         str(backend), '-o', str(elf)], check=True,
@@ -81,11 +89,12 @@ enum cfw_save_result cfw_save_level(const struct cfw_level_request *request)
                 super().__init__(elf, **options)
                 self.saved = []
                 self.saved_rules = []
+                self.saved_quality = []
                 self.maintenance = []
                 self.read = []
                 self.render_saw_save = False
                 self.u.mem_map(CONTEXT & ~4095, 4096)
-                for address in (0x40DAE000, 0x10030000, 0x10031000, 0x10032000, 0x40F8A000, 0x4283B000, 0x42161000, 0x41C00000):
+                for address in (0x40DAE000, 0x10030000, 0x10031000, 0x10032000, 0x10033000, 0x10034000, 0x40F8A000, 0x4283B000, 0x42161000, 0x41C00000):
                     self.u.mem_map(address, 4096)
                 self.u.mem_write(0x41c00da0, struct.pack('<4I', *options.get('chip_replies', [0] * 4)))
                 self.unit, self.http, self.buffer = STOP + 0x3000, STOP + 0x4000, STOP + 0x6000
@@ -125,6 +134,11 @@ enum cfw_save_result cfw_save_level(const struct cfw_level_request *request)
                 elif address == 0x10032000:
                     self.saved_rules.append(bytes(uc.mem_read(a[0], 20)))
                     result = self.options.get("rules_result", 0)
+                elif address == 0x10033000:
+                    self.saved_quality.append(struct.unpack('<III', uc.mem_read(a[0], 12)))
+                    result = self.options.get('quality_result', 0)
+                elif address == 0x10034000:
+                    result = self.options.get('quality_status', 0)
                 elif address == 0x40DAE9B2:
                     assert a[0] == STOP + 0x5000
                     result = self.header_values[self.text(a[1])]
@@ -259,7 +273,35 @@ enum cfw_save_result cfw_save_level(const struct cfw_level_request *request)
             m = self.machine(read_failure=color)
             html = m.run()
             self.assertIn('Cannot read counters', html)
-            self.assertNotIn('<form', html)
+            self.assertNotIn('value=set_levels', html)
+            self.assertNotIn('value=set_rules', html)
+            self.assertIn('value=set_quality', html)
+
+    def test_quality_post_routes_only_to_quality_and_reports_errors(self):
+        body = b'cfw_action=set_quality&cfw_quality=1&cfw_quality_expect=0&cfw_quality_revision=3'
+        for result in (0, 1, 2, 3, 4, 5, 999):
+            m = self.machine(method='POST', body=body, quality_result=result)
+            html = m.run()
+            self.assertEqual(m.saved_quality, [(1, 0, 3)])
+            self.assertEqual(m.saved, [])
+            self.assertEqual(m.saved_rules, [])
+            self.assertEqual('Print quality saved and read back.' in html, result == 0)
+            if 1 <= result <= 4:
+                self.assertIn('Print quality not saved.', html)
+            if result >= 5:
+                self.assertIn('Quality storage is uncertain.', html)
+        m = self.machine(method='POST')
+        m.run()
+        self.assertEqual(len(m.saved), 1)
+        self.assertEqual(m.saved_quality, [])
+        for status in (3, 5):
+            m = self.machine(quality_status=status)
+            self.assertIn('Quality storage is unavailable or damaged.', m.run())
+        m = self.machine(logged=0)
+        html = m.run()
+        self.assertIn('Sign in', html)
+        self.assertNotIn('value=set_quality', html)
+        self.assertNotIn('Quality revision:', html)
 
 
 if __name__ == '__main__':

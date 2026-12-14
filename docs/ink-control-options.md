@@ -3,7 +3,27 @@
 Open `http://PRINTER_ADDRESS/general/status.html` and sign in normally.
 The controls below describe **MFC-J5730DW ZA**. The J5720DW supports per-color
 calibration with fixed consumption-based low/empty behavior, without rule or
-cleaning forms.
+cleaning forms or forced print quality.
+
+## Forced print quality
+
+Choose **Use application setting** or **Force High**, then click **Save print
+quality**. Selecting an option does not save. Force High overrides the quality
+requested by AirPrint/IPP applications and RAW/PJL drivers, including an explicit
+Normal or Draft request. RAW jobs must use a PJL `ENTER LANGUAGE` header and a
+print language supported by the model. RAW is a transport, not a print language:
+Brother documents PCL6 emulation for the J5930DW, not the J5730DW. Bare raw streams without that header and internal test
+pages are not covered. Already prepared documents keep their quality. The native
+GCP/BOC header paths also share the quality writer and receive the override.
+The option changes the printer's quality setting; it cannot add detail absent
+from an image already rasterized by the driver.
+
+The default without saved settings is **Use application setting**. The choice
+and its revision are stored separately from ink rules and loaded on the first
+print after startup, even without opening the web page. Confirm the save result
+and revision; retention after a physical restart is a separate check. Unreadable
+settings fall back to the application request. A valid older storage slot may
+be used if the other slot is damaged.
 
 ## Calibration and rules
 

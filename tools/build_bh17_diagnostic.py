@@ -14,6 +14,7 @@ from bh17_layout import APPLICATION_LIMIT, rebuild_rom0
 from repack_bh17 import build_candidate
 from bh17_patches import counter_empty_patch, suppress_counter_empty, calibration_patches
 from bh17_patches import CARTRIDGE_PROFILE, CARTRIDGE_PROFILE_PATH
+from bh17_patches import QUALITY_STATE, QUALITY_STATE_SIZE, QUALITY_ENTRY, PJL_ENTER_SLOT, RAW_QUALITY_SLOT
 from cartridge_profile import HOOK_SYMBOLS
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -92,6 +93,8 @@ def build(source, output, zig, *, counter_empty=False, calibration=False,
     ro = sections['ZlibRo']
     if len(ro) != RO_SIZE or ro[HOOK - RO_BASE:HOOK - RO_BASE + 4] != struct.pack('<I', ORIGINAL_ENTRY):
         raise ValueError('Unexpected ZA status route binding')
+    if QUALITY_STATE + QUALITY_STATE_SIZE > original['section_table']['ZlibRwDstAdr']:
+        raise ValueError('Quality cache overlaps initialized writable memory')
     route = struct.unpack_from('<III', ro, HOOK - RO_BASE - 8)
     if route != (0x41B13B7F, 2, ORIGINAL_ENTRY):
         raise ValueError('Unexpected ZA status route descriptor')
@@ -104,7 +107,7 @@ def build(source, output, zig, *, counter_empty=False, calibration=False,
     if calibration:
         counter_empty = continue_empty_mask != 0
         sources = [profile / name for name in ('control.c', 'backend.c', 'eeprom.c', 'resources.c', 'sensor.c',
-                                               'policies.c', 'policy_request.c', 'maintenance.c', 'chip.c')]
+                                               'policies.c', 'policy_request.c', 'quality.c', 'maintenance.c', 'chip.c')]
         sources += [ROOT / 'patches/common' / name for name in ('web_request.c', 'native_level_model.c', 'cartridge.c')]
         CARTRIDGE_PROFILE.verify_source(ro)
         CARTRIDGE_PROFILE.write_header(output / 'cartridge_target.h')
@@ -128,6 +131,12 @@ SECTIONS {{
                '-Wl,--entry=' + entry_name, '-I', str(ROOT / 'patches/common'), '-I', str(profile), '-I', str(output)]
     if calibration:
         command += ['-g', '-Wl,-u,cfw_count_based_sensor', '-Wl,-u,bh17_counter_flags',
+                    '-Wl,-u,bh17_print_quality',
+                    '-Wl,-u,bh17_pjl_enter_language',
+                    '-Wl,-u,bh17_raw_quality',
+                    '-Wl,-u,bh17_rules_get', '-Wl,-u,bh17_rules_save',
+                    '-Wl,-u,bh17_quality_get', '-Wl,-u,bh17_quality_save',
+                    f'-DBH17_QUALITY_STATE={QUALITY_STATE}u',
                     f'-DBH17_COUNT_BASED_LOW_MASK={count_based_low_mask}u',
                     f'-DBH17_CONTINUE_EMPTY_MASK={continue_empty_mask}u']
         command += ['-Wl,-u,' + symbol for symbol in HOOK_SYMBOLS.values()]
@@ -146,7 +155,10 @@ SECTIONS {{
             ro, function_symbol(elf.read_bytes(), 'cfw_count_based_sensor'), continue_empty_mask,
             rules_entry=function_symbol(elf.read_bytes(), 'bh17_counter_flags'),
             chip_entries={name: symbol(entry) for name, entry in HOOK_SYMBOLS.items()},
-            payload_bounds=(PAYLOAD_BASE, PAYLOAD_BASE + len(payload)))
+            payload_bounds=(PAYLOAD_BASE, PAYLOAD_BASE + len(payload)),
+            quality_entry=symbol('bh17_print_quality'),
+            pjl_enter_entry=symbol('bh17_pjl_enter_language'),
+            raw_quality_entry=symbol('bh17_raw_quality'))
         patched = bytearray(changed)
     elif counter_empty:
         patched = bytearray(suppress_counter_empty(ro))
@@ -213,6 +225,16 @@ SECTIONS {{
         manifest['cartridge_profile'] = str(CARTRIDGE_PROFILE_PATH.relative_to(ROOT))
         manifest['feature'] = 'authenticated-ink-control-with-persistent-policies-and-head-cleaning'
         manifest['legacy_update_restart'] = 'Manual restart; original ZA receiver completion is unchanged'
+        manifest['print_quality'] = {
+            'choices': ['Use application setting', 'Force High'],
+            'default': 'Use application setting',
+            'cache_address': QUALITY_STATE, 'cache_size': QUALITY_STATE_SIZE,
+            'files': ['A:\\printq0.dat', 'A:\\printq1.dat'],
+            'native_writer_hook': QUALITY_ENTRY,
+            'pjl_language_callback_slot': PJL_ENTER_SLOT,
+            'raw_current_quality_callback_slot': RAW_QUALITY_SLOT,
+            'scope': 'AirPrint/IPP and RAW/PJL jobs using ENTER LANGUAGE; bare raw streams and internal test pages are not covered',
+        }
         manifest['maintenance'] = {
             'jobs': 'Normal / Strong / Strongest for All / Black / Colors',
             'dispatcher': 'original-native-PJL-maintenance-queue',

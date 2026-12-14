@@ -29,8 +29,9 @@ choose another source or enable a downgrade from another firmware family.
 ### MFC-J5730DW ZA
 
 The workflow builds calibration, persistent per-color rules, cartridge policies
-and cleaning controls. Counter/Continue defaults apply only when no valid saved
-rules exist. Existing settings take precedence.
+and cleaning controls, plus saved Force High for AirPrint/RAW-PJL. Counter/Continue
+defaults apply only when no valid saved rules exist. Print quality initially follows
+the application unless a saved choice exists. Existing settings take precedence.
 
 ## Release files
 

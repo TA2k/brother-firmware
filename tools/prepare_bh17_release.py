@@ -75,7 +75,7 @@ def prepare(source, directory, output, *, repository, commit, run_id):
     }
     notes = f'''**MFC-J5730DW only, SPEC 0103** | Base: `ZA2509120535`
 
-Ink calibration, per-color low/empty and chip-counter rules, and nine cleaning choices. Experimental; this candidate has offline validation only. See [reference hardware tests and cartridge limits]({url}/blob/{commit}/docs/mfc-j5730dw-investigation.md#hardware-validation-on-2026-12-07).
+Ink calibration, per-color cartridge rules, Force High for AirPrint and RAW/PJL, and nine cleaning choices. Experimental; CI validation is offline. [Device checks and limits]({url}/blob/{commit}/docs/mfc-j5730dw-investigation.md#forced-print-quality-device-validation) apply to the recorded SHA-256; compare it with `SHA256SUMS`.
 
 Download the `.bin`, `manifest.json`, `LICENSE` and `SHA256SUMS`; verify the checksums. [Install via IPv4 TFTP]({url}/blob/{commit}/docs/mfc-j5730dw-investigation.md#tftp-update-procedure-on-macos); only the `.bin` is sent.
 

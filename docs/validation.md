@@ -10,6 +10,7 @@ offline; it does not establish installation, physical persistence or printing.
 | Current published build | English rebuild not hardware-tested | Portable build: installation, boot and retained readings/rule revision verified |
 | Calibration and printing | Original German implementation reported working | Selected-color saves, confirmed restart retention and printed consumption on reference builds |
 | Web cleaning | Not implemented | Normal / Black completed; replay rejected |
+| Forced print quality | Not implemented | AirPrint first-print check on an earlier candidate; final build: RAW/PJL override, off/on, retained revision and first RAW/URF print after restart |
 | Other eight cleaning choices | Not implemented | Offline tests only |
 | Spent/refilled cartridge lifecycle | Not established | Reinsertion, displayed 0%, later depletion and long-term operation untested |
 | Recovery | No recovery validated here | Exact original ZA via maintenance USB; public CLI refactor tested with mocks |
@@ -18,6 +19,9 @@ The [J5730DW investigation](mfc-j5730dw-investigation.md#hardware-validation-on-
 identifies tested candidates and observations. The
 [portable release](mfc-j5730dw-investigation.md#portable-cartridge-release) did not
 receive a fresh print, cleaning or reinsertion test during its installation.
+The [forced-quality build](mfc-j5730dw-investigation.md#forced-print-quality-device-validation)
+has separate device evidence. Its new printouts have not been visually assessed;
+an actual Windows driver, bare RAW streams, A3 and duplex quality forcing are untested.
 
 ## Offline coverage
 

@@ -7,7 +7,7 @@ import tempfile
 import unittest
 
 from test_bh17_eeprom import Machine, IMAGE, DEPENDENCIES, ROOT, DATA, CACHE, STACK
-from bh17_patches import guard_eeprom_locks
+from bh17_patches import guard_eeprom_locks, QUALITY_STATE
 from build_bh17_diagnostic import PAYLOAD_BASE, read_payload
 from extract_bh17 import inspect
 
@@ -180,7 +180,7 @@ int backend_test(unsigned op, uintptr_t arg, void *out)
                         '-Wall', '-Wextra', '-Werror', '-nostdlib', '-Wl,-T,' + str(linker),
                         '-Wl,--entry=backend_test', '-I', str(ROOT / 'patches/common'), '-I', str(profile),
                         str(profile / 'backend.c'), str(profile / 'resources.c'), str(profile / 'eeprom.c'),
-                        str(profile / 'policies.c'),
+                        f'-DBH17_QUALITY_STATE={QUALITY_STATE}u', str(profile / 'policies.c'),
                         str(ROOT / 'patches/common/native_level_model.c'), str(dispatch), '-o', str(elf)], check=True,
                        env=dict(os.environ, ZIG_GLOBAL_CACHE_DIR=str(directory / 'global'), ZIG_LOCAL_CACHE_DIR=str(directory / 'local')))
         cls.payload, cls.entry = read_payload(elf.read_bytes())

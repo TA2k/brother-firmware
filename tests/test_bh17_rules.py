@@ -9,7 +9,7 @@ import zlib
 from test_bh17_web_integration import WebMachine
 from test_bh17_backend import IMAGE, DEPENDENCIES, DATA
 from build_bh17_diagnostic import read_payload, function_symbol
-from bh17_patches import POLICY_STATE, POLICY_STATE_SIZE
+from bh17_patches import POLICY_STATE, POLICY_STATE_SIZE, QUALITY_STATE, QUALITY_STATE_SIZE
 
 
 def record(revision, packed):
@@ -27,11 +27,14 @@ class RuleMachine(WebMachine):
         self.error = 0
         self.native_counter_calls = self.sample_calls = 0
         self.u.mem_write(POLICY_STATE, bytes(POLICY_STATE_SIZE))
+        self.u.mem_write(QUALITY_STATE, bytes(QUALITY_STATE_SIZE))
         self.u.mem_write(0x4282f880, struct.pack('<4I', 21, 0, 0, 22))
         self.u.mem_write(0x428546d4, struct.pack('<I', not options.get('unmounted', False)))
 
     def write(self, uc, access, address, size, value, data):
         if POLICY_STATE <= address and address + size <= POLICY_STATE + POLICY_STATE_SIZE:
+            return
+        if QUALITY_STATE <= address and address + size <= QUALITY_STATE + QUALITY_STATE_SIZE:
             return
         if 0x4282ed84 <= address < 0x4282ed88 and size == 1:
             return
@@ -67,8 +70,7 @@ class RuleMachine(WebMachine):
             assert self.fs_locks == {21, 22}
             assert not self.handles, 'Close the record before committing it'
             name = self.text(a[0])
-            assert name in ('A:\\inkrule0.dat', 'A:\\inkrule1.dat')
-            slot = int(name[-5])
+            slot = self.file_slot(name)
             self.file_ops.append(address)
             if not self.options.get('commit_error'):
                 self.durable_files[slot] = self.files[slot]
@@ -82,8 +84,7 @@ class RuleMachine(WebMachine):
                 result = self.error
             elif address == 0x404feada:
                 name = self.text(a[0])
-                assert name in ('A:\\inkrule0.dat', 'A:\\inkrule1.dat')
-                slot = int(name[-5])
+                slot = self.file_slot(name)
                 assert a[1] in (0, 0x19)
                 if self.options.get('open_error') or (a[1] == 0 and slot not in self.files):
                     self.error = self.options.get('open_error', 2)
@@ -114,6 +115,12 @@ class RuleMachine(WebMachine):
             return super().code(uc, address, size, data)
         uc.reg_write(UC_ARM_REG_R0, result & 0xffffffff)
         uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))
+
+    @staticmethod
+    def file_slot(name):
+        names = ('A:\\inkrule0.dat', 'A:\\inkrule1.dat', 'A:\\printq0.dat', 'A:\\printq1.dat')
+        assert name in names
+        return names.index(name)
 
 
 @unittest.skipUnless(IMAGE and DEPENDENCIES and os.environ.get('BROTHER_BH17_CONTROL_DIR'),
